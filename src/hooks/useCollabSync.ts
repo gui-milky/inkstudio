@@ -29,7 +29,6 @@ import { RemoteTileBatchInfo, useMultiplayer } from './useMultiplayer';
 import {
   areDeleteTargetsBlockedByLock,
   getNextCollabLayerName,
-  hasLockedDescendant,
   isLayerEffectivelyLocked,
   isLayerProtectedFromDelete,
 } from './useLayerManager';
@@ -1504,11 +1503,7 @@ export function useCollabSync({
   const handleDeleteLayer = useCallback(
     (id: string) => {
       if (isLayerProtectedFromDelete(layersRef.current, id)) {
-        showToast(
-          hasLockedDescendant(layersRef.current, id) && !isLayerEffectivelyLocked(layersRef.current, id)
-            ? t('Cannot delete folder containing locked layers')
-            : t('Cannot delete a locked layer')
-        );
+        showToast(t('Layer is locked'));
         return;
       }
       if (isSessionActive) {
@@ -1528,7 +1523,7 @@ export function useCollabSync({
   const handleDeleteSelectedLayers = useCallback(() => {
     if (selectedLayerIds && selectedLayerIds.length > 1) {
       if (areDeleteTargetsBlockedByLock(layersRef.current, selectedLayerIds, activeLayerId)) {
-        showToast(t('Cannot delete selection containing locked layers'));
+        showToast(t('Layer is locked'));
         return;
       }
       if (isSessionActive) {

@@ -646,8 +646,7 @@ impl RoomState {
                 break;
             };
             if anc.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
-                let lname = anc.get("name").and_then(|v| v.as_str()).unwrap_or("Layer");
-                return Err(("LAYER_LOCKED", format!("Cannot delete locked layer \"{}\"", lname)));
+                return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
             }
             cur_id = anc.get("parentId").and_then(|v| v.as_str()).map(|s| s.to_string());
             depth += 1;
@@ -660,8 +659,7 @@ impl RoomState {
                 continue;
             }
             if layer.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
-                let lname = layer.get("name").and_then(|v| v.as_str()).unwrap_or("Layer");
-                return Err(("LAYER_LOCKED", format!("Cannot delete locked layer \"{}\"", lname)));
+                return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
             }
         }
         if role == PeerRole::Host {
