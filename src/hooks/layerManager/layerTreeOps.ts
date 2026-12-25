@@ -107,17 +107,70 @@ export function computeLayerSelection(
   }
 }
 
+export function isLayerEffectivelyLocked(
+  layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked'>>,
+  layerId: string | null | undefined
+): boolean {
+  if (!layerId) return false;
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  let cur = byId.get(layerId);
+  let depth = 0;
+  while (cur && depth < 64) {
+    if (cur.locked) return true;
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    depth++;
+  }
+  return false;
+}
+
+export function hasLockedDescendant(
+  layers: ReadonlyArray<LayerItem>,
+  folderId: string | null | undefined
+): boolean {
+  if (!folderId) return false;
+  const target = layers.find((l) => l.id === folderId);
+  if (!isFolderLikeLayer(target)) return false;
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  for (const descId of getFolderDescendantIds(layers as LayerItem[], folderId)) {
+    if (byId.get(descId)?.locked) return true;
+  }
+  return false;
+}
+
+export function isLayerProtectedFromDelete(
+  layers: ReadonlyArray<LayerItem>,
+  layerId: string | null | undefined
+): boolean {
+  if (!layerId) return false;
+  return isLayerEffectivelyLocked(layers, layerId) || hasLockedDescendant(layers, layerId);
+}
+
+export function areDeleteTargetsBlockedByLock(
+  layers: ReadonlyArray<LayerItem>,
+  selectedIds: ReadonlyArray<string>,
+  activeId: string | null | undefined
+): boolean {
+  const targets = selectedIds.length > 0 ? selectedIds : activeId ? [activeId] : [];
+  if (targets.length === 0) return false;
+  return targets.some((id) => isLayerProtectedFromDelete(layers, id));
+}
+
 // Pure batch deletion helper
 export function computeBatchDeleteLayers(
   layers: LayerItem[],
   selectedIds: string[],
-  activeId: string
+  activeId: string,
+  options?: { ignoreLocks?: boolean }
 ): { nextLayers: LayerItem[]; deletedIds: string[]; nextActiveId: string } {
   let targets = [...selectedIds];
   if (targets.length === 0 && activeId) {
     targets = [activeId];
   }
   if (targets.length === 0) {
+    return { nextLayers: layers, deletedIds: [], nextActiveId: activeId };
+  }
+
+  if (!options?.ignoreLocks && targets.some((id) => isLayerProtectedFromDelete(layers, id))) {
     return { nextLayers: layers, deletedIds: [], nextActiveId: activeId };
   }
 

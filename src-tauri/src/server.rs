@@ -634,11 +634,40 @@ impl RoomState {
         if role == PeerRole::Viewer {
             return Err(("VIEWER_READONLY", "Viewers cannot delete layers".to_string()));
         }
+        let target_ids = self.collect_layer_subtree_ids(layer_id);
+        // Protect locked layers, locked ancestor folders, and folders containing locked descendants for all roles
+        let mut cur_id: Option<String> = Some(layer_id.to_string());
+        let mut depth = 0usize;
+        while let Some(cid) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(anc) = self.doc.layers.iter().find(|l| layer_id_of(l) == Some(cid.as_str())) else {
+                break;
+            };
+            if anc.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let lname = anc.get("name").and_then(|v| v.as_str()).unwrap_or("Layer");
+                return Err(("LAYER_LOCKED", format!("Cannot delete locked layer \"{}\"", lname)));
+            }
+            cur_id = anc.get("parentId").and_then(|v| v.as_str()).map(|s| s.to_string());
+            depth += 1;
+        }
+        for layer in &self.doc.layers {
+            let Some(lid) = layer_id_of(layer) else {
+                continue;
+            };
+            if !target_ids.contains(lid) {
+                continue;
+            }
+            if layer.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
+                let lname = layer.get("name").and_then(|v| v.as_str()).unwrap_or("Layer");
+                return Err(("LAYER_LOCKED", format!("Cannot delete locked layer \"{}\"", lname)));
+            }
+        }
         if role == PeerRole::Host {
             return Ok(());
         }
         let sender_peer_id = self.client_peer_id(client_id);
-        let target_ids = self.collect_layer_subtree_ids(layer_id);
         for layer in &self.doc.layers {
             let Some(lid) = layer_id_of(layer) else {
                 continue;

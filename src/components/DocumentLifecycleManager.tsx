@@ -40,6 +40,11 @@ import {
 } from '../utils/inkbBrushFormat';
 import { documentStore } from '../utils/documentStore';
 import {
+  hasLockedDescendant,
+  isLayerEffectivelyLocked,
+  isLayerProtectedFromDelete,
+} from '../hooks/layerManager/layerTreeOps';
+import {
   computeRecommendedSettings,
   NativeAdapterHint,
   performanceManager,
@@ -691,6 +696,14 @@ export function useDocumentLifecycle({
   }, [onDeselectAfterPaste, onStartTransformImportedLayer, pasteLayer, pushHistoryStep, showToast]);
 
   const handleDeleteSelectedLayer = useCallback(() => {
+    if (isLayerProtectedFromDelete(layers, activeLayerId)) {
+      showToast(
+        hasLockedDescendant(layers, activeLayerId) && !isLayerEffectivelyLocked(layers, activeLayerId)
+          ? t('Cannot delete folder containing locked layers')
+          : t('Cannot delete a locked layer')
+      );
+      return;
+    }
     const rasterCount = layers.filter((l) => l.type === 'raster').length;
     if (rasterCount <= 1) {
       showToast(t('Cannot delete the only raster layer'));

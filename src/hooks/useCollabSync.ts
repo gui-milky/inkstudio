@@ -26,7 +26,13 @@ import {
 import { PerspectiveRuler, StraightRuler } from '../types/perspective';
 import { ResizeCanvasOptions } from '../types/settings';
 import { RemoteTileBatchInfo, useMultiplayer } from './useMultiplayer';
-import { getNextCollabLayerName } from './useLayerManager';
+import {
+  areDeleteTargetsBlockedByLock,
+  getNextCollabLayerName,
+  hasLockedDescendant,
+  isLayerEffectivelyLocked,
+  isLayerProtectedFromDelete,
+} from './useLayerManager';
 import { multiplayerService } from '../services/multiplayerService';
 import {
   deepEqualWireValue,
@@ -1497,6 +1503,14 @@ export function useCollabSync({
 
   const handleDeleteLayer = useCallback(
     (id: string) => {
+      if (isLayerProtectedFromDelete(layersRef.current, id)) {
+        showToast(
+          hasLockedDescendant(layersRef.current, id) && !isLayerEffectivelyLocked(layersRef.current, id)
+            ? t('Cannot delete folder containing locked layers')
+            : t('Cannot delete a locked layer')
+        );
+        return;
+      }
       if (isSessionActive) {
         const perm = canDeleteLayer(id, layersRef.current, mp.myPeer.id, mp.myRole);
         if (!perm.allowed) {
@@ -1513,6 +1527,10 @@ export function useCollabSync({
 
   const handleDeleteSelectedLayers = useCallback(() => {
     if (selectedLayerIds && selectedLayerIds.length > 1) {
+      if (areDeleteTargetsBlockedByLock(layersRef.current, selectedLayerIds, activeLayerId)) {
+        showToast(t('Cannot delete selection containing locked layers'));
+        return;
+      }
       if (isSessionActive) {
         const { allowedIds, blockedReasons } = filterDeletableLayerIds(
           selectedLayerIds,
@@ -1681,7 +1699,7 @@ export function useCollabSync({
       }
     }
     const active = layersRef.current.find((l) => l.id === activeLayerId);
-    if (active?.locked) {
+    if (isLayerEffectivelyLocked(layersRef.current, activeLayerId)) {
       showToast(t('Layer is locked'));
       return;
     }

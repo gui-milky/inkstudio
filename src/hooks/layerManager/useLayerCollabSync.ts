@@ -106,7 +106,9 @@ export function useLayerCollabSync(
     (layerId: string, onCommitted?: (nextLayers: LayerItem[]) => void) => {
       const docId = activeSessionIdRef.current;
       const prev = layersRef.current;
-      const res = computeBatchDeleteLayers(prev, [layerId], activeLayerIdRef.current);
+      const res = computeBatchDeleteLayers(prev, [layerId], activeLayerIdRef.current, {
+        ignoreLocks: true,
+      });
       if (res.deletedIds.length === 0) {
         onCommitted?.(prev);
         return;
