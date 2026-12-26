@@ -62,7 +62,7 @@ import { t } from '../../i18n';
 import { meshWarpNeedsGpuMessage } from '../../utils/nativeGpuApi';
 import { PushHistoryStepFn } from './types';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
-import { isLayerEffectivelyLocked } from '../layerManager/layerTreeOps';
+import { getEffectiveLockReason } from '../layerManager/layerTreeOps';
 
 /** True when edits go to the layer's mask instead of its pixels. */
 function isEditingLayerMask(layer: LayerItem | null | undefined): boolean {
@@ -448,12 +448,13 @@ export function useSelectionTools({
 
   const handleClearSelection = useCallback(() => {
     if (!selection) return;
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
+      return;
+    }
     const targetMask = isEditingLayerMask(activeLayer);
-    if (
-      !activeLayer ||
-      (activeLayer.type !== 'raster' && !targetMask) ||
-      isLayerEffectivelyLocked(layers, activeLayerId)
-    ) {
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -470,12 +471,13 @@ export function useSelectionTools({
 
   const handleDeleteOutsideSelection = useCallback(() => {
     if (!selection) return;
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
+      return;
+    }
     const targetMask = isEditingLayerMask(activeLayer);
-    if (
-      !activeLayer ||
-      (activeLayer.type !== 'raster' && !targetMask) ||
-      isLayerEffectivelyLocked(layers, activeLayerId)
-    ) {
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }

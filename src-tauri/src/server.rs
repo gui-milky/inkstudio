@@ -662,17 +662,17 @@ impl RoomState {
         deleted
     }
 
-    fn can_delete_layer(
+    fn check_layer_self_or_ancestor_lock(
         &self,
-        client_id: usize,
         layer_id: &str,
     ) -> Result<(), (&'static str, String)> {
-        let role = self.client_role(client_id);
-        if role == PeerRole::Viewer {
-            return Err(("VIEWER_READONLY", "Viewers cannot delete layers".to_string()));
-        }
-        let target_ids = self.collect_layer_subtree_ids(layer_id);
-        // Protect locked layers, locked ancestor folders, and folders containing locked descendants for all roles
+        let is_folder_like = |l: &serde_json::Map<String, serde_json::Value>| {
+            matches!(
+                l.get("type").and_then(|v| v.as_str()),
+                Some("folder") | Some("frame-folder")
+            )
+        };
+        let mut target_self_locked = false;
         let mut cur_id: Option<String> = Some(layer_id.to_string());
         let mut depth = 0usize;
         while let Some(cid) = cur_id {
@@ -683,11 +683,39 @@ impl RoomState {
                 break;
             };
             if anc.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
-                return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
+                if cid != layer_id || is_folder_like(anc) {
+                    return Err(("LAYER_LOCKED", "Group is locked".to_string()));
+                }
+                target_self_locked = true;
             }
             cur_id = anc.get("parentId").and_then(|v| v.as_str()).map(|s| s.to_string());
             depth += 1;
         }
+        if target_self_locked {
+            return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
+        }
+        Ok(())
+    }
+
+    fn can_delete_layer(
+        &self,
+        client_id: usize,
+        layer_id: &str,
+    ) -> Result<(), (&'static str, String)> {
+        let role = self.client_role(client_id);
+        if role == PeerRole::Viewer {
+            return Err(("VIEWER_READONLY", "Viewers cannot delete layers".to_string()));
+        }
+        let is_folder_like = |l: &serde_json::Map<String, serde_json::Value>| {
+            matches!(
+                l.get("type").and_then(|v| v.as_str()),
+                Some("folder") | Some("frame-folder")
+            )
+        };
+        let target_ids = self.collect_layer_subtree_ids(layer_id);
+        // Protect locked layers, locked ancestor folders, and folders containing locked descendants for all roles
+        self.check_layer_self_or_ancestor_lock(layer_id)?;
+        let mut descendant_layer_locked = false;
         for layer in &self.doc.layers {
             let Some(lid) = layer_id_of(layer) else {
                 continue;
@@ -696,8 +724,14 @@ impl RoomState {
                 continue;
             }
             if layer.get("locked").and_then(|v| v.as_bool()).unwrap_or(false) {
-                return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
+                if is_folder_like(layer) {
+                    return Err(("LAYER_LOCKED", "Group is locked".to_string()));
+                }
+                descendant_layer_locked = true;
             }
+        }
+        if descendant_layer_locked {
+            return Err(("LAYER_LOCKED", "Layer is locked".to_string()));
         }
         if role == PeerRole::Host {
             return Ok(());
@@ -2096,7 +2130,10 @@ impl RoomState {
 
             "LAYER_CLEAR" => {
                 if let Some(layer_id) = obj.get("layerId").and_then(|v| v.as_str()) {
-                    if let Err((code, reason)) = self.can_modify_layer(client_id, layer_id) {
+                    if let Err((code, reason)) = self
+                        .check_layer_self_or_ancestor_lock(layer_id)
+                        .and_then(|_| self.can_modify_layer(client_id, layer_id))
+                    {
                         self.send_access_denied(client_id, code, &reason, None);
                         return HandleTextOutcome::None;
                     }

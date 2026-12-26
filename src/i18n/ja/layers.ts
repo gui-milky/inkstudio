@@ -630,6 +630,7 @@ export const JA_LAYERS: TranslationDictionary = {
 
   // Shape, Liquify, Fill, Frame, Pen, Gradient, Retouch, Vector
   'Layer is locked': 'レイヤーがロックされています',
+  'Group is locked': 'グループがロックされています',
   'Select an unlocked, visible raster layer to draw shapes':
     '図形を描くには表示中・ロック解除済みのラスターレイヤーを選択してください',
   'Select a raster layer to use the Fill tool': '塗りつぶしツールを使うにはラスターレイヤーを選択してください',

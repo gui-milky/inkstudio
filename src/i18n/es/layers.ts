@@ -630,6 +630,7 @@ export const ES_LAYERS: TranslationDictionary = {
 
   // Shape, Liquify, Fill, Frame, Pen, Gradient, Retouch, Vector
   'Layer is locked': 'La capa está bloqueada',
+  'Group is locked': 'El grupo está bloqueado',
   'Select an unlocked, visible raster layer to draw shapes':
     'Selecciona una capa de mapa de bits visible y desbloqueada para dibujar formas',
   'Select a raster layer to use the Fill tool': 'Selecciona una capa de mapa de bits para usar la herramienta Rellenar',

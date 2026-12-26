@@ -27,10 +27,9 @@ import { PerspectiveRuler, StraightRuler } from '../types/perspective';
 import { ResizeCanvasOptions } from '../types/settings';
 import { RemoteTileBatchInfo, useMultiplayer } from './useMultiplayer';
 import {
-  areDeleteTargetsBlockedByLock,
+  getDeleteLockReason,
+  getEffectiveLockReason,
   getNextCollabLayerName,
-  isLayerEffectivelyLocked,
-  isLayerProtectedFromDelete,
 } from './useLayerManager';
 import { multiplayerService } from '../services/multiplayerService';
 import {
@@ -1605,8 +1604,9 @@ export function useCollabSync({
 
   const handleDeleteLayer = useCallback(
     (id: string) => {
-      if (isLayerProtectedFromDelete(layersRef.current, id)) {
-        showToast(t('Layer is locked'));
+      const lockReason = getDeleteLockReason(layersRef.current, [id]);
+      if (lockReason) {
+        showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
         return;
       }
       if (isSessionActive) {
@@ -1625,8 +1625,9 @@ export function useCollabSync({
 
   const handleDeleteSelectedLayers = useCallback(() => {
     if (selectedLayerIds && selectedLayerIds.length > 1) {
-      if (areDeleteTargetsBlockedByLock(layersRef.current, selectedLayerIds, activeLayerId)) {
-        showToast(t('Layer is locked'));
+      const lockReason = getDeleteLockReason(layersRef.current, selectedLayerIds, activeLayerId);
+      if (lockReason) {
+        showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
         return;
       }
       if (isSessionActive) {
@@ -1789,6 +1790,11 @@ export function useCollabSync({
   );
 
   const handleClearActiveLayer = useCallback(() => {
+    const lockReason = getEffectiveLockReason(layersRef.current, activeLayerId);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
+      return;
+    }
     if (isSessionActive) {
       const perm = canEditLayerById(activeLayerId);
       if (!perm.allowed) {
@@ -1797,10 +1803,6 @@ export function useCollabSync({
       }
     }
     const active = layersRef.current.find((l) => l.id === activeLayerId);
-    if (isLayerEffectivelyLocked(layersRef.current, activeLayerId)) {
-      showToast(t('Layer is locked'));
-      return;
-    }
     if (active?.type === 'vector' && !isPixelOnlyVectorLayer(active)) {
       active.vectorStrokes = [];
     }

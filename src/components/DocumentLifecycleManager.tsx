@@ -40,7 +40,7 @@ import {
 } from '../utils/inkbBrushFormat';
 import { documentStore } from '../utils/documentStore';
 import {
-  isLayerProtectedFromDelete,
+  getDeleteLockReason,
 } from '../hooks/layerManager/layerTreeOps';
 import {
   computeRecommendedSettings,
@@ -708,8 +708,9 @@ export function useDocumentLifecycle({
   }, [onDeselectAfterPaste, onStartTransformImportedLayer, pasteLayer, pushHistoryStep, showToast]);
 
   const handleDeleteSelectedLayer = useCallback(() => {
-    if (isLayerProtectedFromDelete(layers, activeLayerId)) {
-      showToast(t('Layer is locked'));
+    const lockReason = getDeleteLockReason(layers, [activeLayerId]);
+    if (lockReason) {
+      showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
       return;
     }
     const rasterCount = layers.filter((l) => l.type === 'raster').length;

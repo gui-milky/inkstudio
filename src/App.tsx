@@ -74,8 +74,8 @@ import {
 import { useCanvasNavigation } from './hooks/useCanvasNavigation';
 import {
   createLayerTreeSnapshotDelta,
+  getEffectiveLockReason,
   isBackgroundLayerId,
-  isLayerEffectivelyLocked,
   useLayerManager,
 } from './hooks/useLayerManager';
 import { useTextLayerFonts } from './hooks/usePrivateFonts';
@@ -2057,8 +2057,9 @@ export function App() {
 
   const handleGuardedRemoveLayerMask = useCallback(
     (...args: Parameters<typeof layerMgr.removeLayerMask>) => {
-      if (isLayerEffectivelyLocked(layerMgr.layers, args[0])) {
-        showToast(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layerMgr.layers, args[0]);
+      if (lockReason) {
+        showToast(lockReason === 'group' ? t('Group is locked') : t('Layer is locked'));
         return;
       }
       if (!checkCollabLayerEdit(args[0])) return;

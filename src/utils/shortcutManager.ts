@@ -743,7 +743,7 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     label: 'Delete Layer',
     description: 'Delete the active or selected unlocked layers',
     category: 'Layer',
-    defaultShortcut: '',
+    defaultShortcut: 'Shift+Delete',
   },
 
   // --- Edit ---

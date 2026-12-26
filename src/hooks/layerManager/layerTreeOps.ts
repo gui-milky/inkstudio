@@ -145,6 +145,77 @@ export function isLayerProtectedFromDelete(
   return isLayerEffectivelyLocked(layers, layerId) || hasLockedDescendant(layers, layerId);
 }
 
+export type DeleteLockReason = 'group' | 'layer';
+
+export function hasLockedAncestor(
+  layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked'>>,
+  layerId: string | null | undefined
+): boolean {
+  if (!layerId) return false;
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  let parentId = byId.get(layerId)?.parentId ?? null;
+  let depth = 0;
+  while (parentId && depth < 64) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    if (parent.locked) return true;
+    parentId = parent.parentId ?? null;
+    depth++;
+  }
+  return false;
+}
+
+export function getEffectiveLockReason(
+  layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked' | 'type'>>,
+  layerId: string | null | undefined
+): DeleteLockReason | null {
+  if (!layerId) return null;
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  const target = byId.get(layerId);
+  if (!target) return null;
+  if (hasLockedAncestor(layers, layerId) || (isFolderLikeLayer(target) && target.locked)) {
+    return 'group';
+  }
+  return target.locked ? 'layer' : null;
+}
+
+export function getDeleteLockReason(
+  layers: ReadonlyArray<LayerItem>,
+  selectedIds: ReadonlyArray<string>,
+  activeId?: string | null
+): DeleteLockReason | null {
+  const targets = selectedIds.length > 0 ? selectedIds : activeId ? [activeId] : [];
+  if (targets.length === 0) return null;
+
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  let blockedByLayer = false;
+
+  for (const id of targets) {
+    const target = byId.get(id);
+    if (!target) continue;
+
+    // Inside a locked group, target itself is a locked group, or target is a locked layer
+    const effectiveReason = getEffectiveLockReason(layers, id);
+    if (effectiveReason === 'group') return 'group';
+    if (effectiveReason === 'layer') {
+      blockedByLayer = true;
+      continue;
+    }
+
+    // Unlocked group containing locked descendants
+    if (isFolderLikeLayer(target)) {
+      for (const descId of getFolderDescendantIds(layers as LayerItem[], id)) {
+        const desc = byId.get(descId);
+        if (!desc?.locked) continue;
+        if (isFolderLikeLayer(desc)) return 'group';
+        blockedByLayer = true;
+      }
+    }
+  }
+
+  return blockedByLayer ? 'layer' : null;
+}
+
 export function areDeleteTargetsBlockedByLock(
   layers: ReadonlyArray<LayerItem>,
   selectedIds: ReadonlyArray<string>,
