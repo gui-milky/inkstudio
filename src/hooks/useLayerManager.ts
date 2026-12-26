@@ -411,6 +411,7 @@ export function useLayerManager({
     copySelectionToClipboard: clipboard.copySelectionToClipboard,
     markSelectionCopied: clipboard.markSelectionCopied,
     pasteLayer: clipboard.pasteLayer,
+    adoptEngineLayer: clipboard.adoptEngineLayer,
     pasteLayerFromCanvas: clipboard.pasteLayerFromCanvas,
     fillScreentoneSelection: clipboard.fillScreentoneSelection,
     importImageFileAsLayer: clipboard.importImageFileAsLayer,

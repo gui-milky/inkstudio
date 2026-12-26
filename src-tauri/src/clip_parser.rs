@@ -32,7 +32,7 @@ const MAX_PNG_BYTES: usize = 32 * 1024 * 1024;
 
 const SQLITE_SIG: &[u8; 16] = b"SQLite format 3\0";
 
-fn encode_utf16be_tagged(ascii: &str) -> Vec<u8> {
+pub(crate) fn encode_utf16be_tagged(ascii: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + ascii.len() * 2);
     out.extend_from_slice(&(ascii.len() as u32).to_be_bytes());
     for &b in ascii.as_bytes() {
@@ -112,7 +112,7 @@ fn read_u64_be(buf: &[u8], off: usize) -> Option<u64> {
     Some(u64::from_be_bytes(slice.try_into().ok()?))
 }
 
-fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+pub(crate) fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     let nlen = needle.len();
     if nlen == 0 || from + nlen > haystack.len() {
         return None;
@@ -260,19 +260,19 @@ fn extract_exta_chunks<'a>(chunks: &[CspChunk<'a>]) -> HashMap<String, &'a [u8]>
 }
 
 #[derive(Debug, Clone)]
-struct ParsedOffscreenAttribute {
-    bitmap_width: u32,
-    bitmap_height: u32,
-    block_grid_width: u32,
-    block_grid_height: u32,
-    channel_order: u32,
-    channel_bytes: u32,
-    image_channel_count: u32,
-    pixel_bytes: u32,
-    default_fill: u32,
-    init_do_initialize: bool,
-    init_alpha: u8,
-    init_color: Option<[u8; 4]>,
+pub(crate) struct ParsedOffscreenAttribute {
+    pub(crate) bitmap_width: u32,
+    pub(crate) bitmap_height: u32,
+    pub(crate) block_grid_width: u32,
+    pub(crate) block_grid_height: u32,
+    pub(crate) channel_order: u32,
+    pub(crate) channel_bytes: u32,
+    pub(crate) image_channel_count: u32,
+    pub(crate) pixel_bytes: u32,
+    pub(crate) default_fill: u32,
+    pub(crate) init_do_initialize: bool,
+    pub(crate) init_alpha: u8,
+    pub(crate) init_color: Option<[u8; 4]>,
 }
 
 fn normalize_color_channel_u64(v: u64) -> u8 {
@@ -307,7 +307,7 @@ fn convert_csp_canvas_dim_to_px(raw_val: f64, unit: i64, dpi: f64) -> f64 {
     }
 }
 
-fn parse_offscreen_attribute(
+pub(crate) fn parse_offscreen_attribute(
     blob: Option<&[u8]>,
     fallback_w: u32,
     fallback_h: u32,
@@ -496,7 +496,7 @@ fn merge_planes(planes: Vec<Vec<u8>>) -> Option<Vec<u8>> {
     Some(merged)
 }
 
-fn decompress_block_span(span: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn decompress_block_span(span: &[u8]) -> Option<Vec<u8>> {
     if span.len() < 6 {
         return None;
     }
@@ -968,7 +968,7 @@ fn get_opt_f64(row: &SqlRow, keys: &[&str]) -> Option<f64> {
     None
 }
 
-fn get_i64(row: &SqlRow, keys: &[&str], fallback: i64) -> i64 {
+pub(crate) fn get_i64(row: &SqlRow, keys: &[&str], fallback: i64) -> i64 {
     get_opt_f64(row, keys).map_or(fallback, |f| f.round() as i64)
 }
 
@@ -976,7 +976,7 @@ fn get_opt_i64(row: &SqlRow, keys: &[&str]) -> Option<i64> {
     get_opt_f64(row, keys).map(|f| f.round() as i64)
 }
 
-fn get_f64(row: &SqlRow, keys: &[&str], fallback: f64) -> f64 {
+pub(crate) fn get_f64(row: &SqlRow, keys: &[&str], fallback: f64) -> f64 {
     get_opt_f64(row, keys).unwrap_or(fallback)
 }
 
@@ -1000,7 +1000,7 @@ pub(crate) fn get_str(row: &SqlRow, keys: &[&str], fallback: &str) -> String {
     fallback.to_string()
 }
 
-fn get_bytes<'a>(row: &'a SqlRow, keys: &[&str]) -> Option<&'a [u8]> {
+pub(crate) fn get_bytes<'a>(row: &'a SqlRow, keys: &[&str]) -> Option<&'a [u8]> {
     for &k in keys {
         if let Some(Value::Blob(b)) = row.get(k) {
             if !b.is_empty() {
@@ -2175,6 +2175,146 @@ fn csp_text_to_text_data(t: &CspText, dpi: u32) -> serde_json::Value {
         "x": t.left,
         "y": t.top,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Multi-page works (`.cmc`)
+// ---------------------------------------------------------------------------
+
+/// Print sizes in millimetres: trim, bleed and inner frame.
+pub struct ClipWorkGuides {
+    pub trim: (f64, f64),
+    pub bleed: f64,
+    pub inner: (f64, f64),
+}
+
+pub struct ClipWorkPage {
+    /// File name in the folder of the `.cmc` file.
+    pub file: String,
+    /// One file that holds both pages of a spread.
+    pub is_spread: bool,
+}
+
+/// Settings and page order of a `.cmc` file.
+pub struct ClipWork {
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+    /// Same values as `CanvasDefaultColorTypeIndex`: 0 color, 1 gray, 2 monochrome.
+    pub color_type: i64,
+    pub paper_rgb: [u8; 3],
+    pub tone_frequency: f64,
+    pub guides: Option<ClipWorkGuides>,
+    pub right_binding: bool,
+    pub starts_right: bool,
+    pub vertical_scroll: bool,
+    pub pages: Vec<ClipWorkPage>,
+}
+
+/// Turns `.:page0001.clip` into `page0001.clip`. `:` separates folders and `.` is the folder of
+/// the `.cmc` file. Pages in any other place are refused.
+fn clip_work_page_name(link: &str) -> Option<&str> {
+    let name = link.strip_prefix(".:")?;
+    let plain = !name.contains([':', '/', '\\', '\0']);
+    (plain && name.to_ascii_lowercase().ends_with(".clip")).then_some(name)
+}
+
+/// Reads a Clip Studio Paint management file. The pages themselves are separate `.clip` files.
+pub fn parse_clip_work(bytes: &[u8]) -> Result<ClipWork, String> {
+    let unsupported = || "This is not a Clip Studio Paint multi-page file".to_string();
+    let chunks = parse_csp_chunks(bytes);
+    let conn = open_readonly_mem_sqlite(find_sqlite_data(&chunks, bytes).ok_or_else(unsupported)?)?;
+    let tables = get_table_names(&conn);
+    let projects = query_table(&conn, &tables, "Project");
+    let project = projects.first().ok_or_else(unsupported)?;
+
+    // Page order: a linked list of `MainId`s that starts at the root node and ends with 0.
+    let nodes: HashMap<i64, SqlRow> = query_table(&conn, &tables, "CanvasNode")
+        .into_iter()
+        .filter_map(|row| Some((get_opt_i64(&row, &["MainId"])?, row)))
+        .collect();
+    let root = nodes
+        .get(&get_i64(project, &["ProjectRootCanvasNode"], 0))
+        .ok_or_else(unsupported)?;
+    let mut pages = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = get_i64(root, &["FirstChildIndex"], 0);
+    while next != 0 {
+        let node = nodes.get(&next).filter(|_| seen.insert(next));
+        let node = node.ok_or_else(|| "The page order of the file is damaged".to_string())?;
+        let link = get_str(node, &["LinkPath"], "");
+        let file = clip_work_page_name(&link)
+            .ok_or_else(|| format!("The file lists a page in an unsupported place: \"{link}\""))?;
+        pages.push(ClipWorkPage {
+            file: file.to_string(),
+            is_spread: get_i64(node, &["PageFlag"], 0) == 1,
+        });
+        next = get_i64(node, &["NextIndex"], 0);
+    }
+
+    // Default page
+    let unit = get_i64(project, &["DefaultPageUnit"], 0);
+    let raw_dpi = Some(get_f64(project, &["DefaultPageResolution"], 300.0))
+        .filter(|dpi| dpi.is_finite() && *dpi > 0.0)
+        .unwrap_or(300.0);
+    let size = |key: &str| {
+        let px = convert_csp_canvas_dim_to_px(get_f64(project, &[key], 0.0), unit, raw_dpi);
+        px.round().clamp(0.0, f64::from(u32::MAX)) as u32
+    };
+    // The color is in the top 8 bits of a 32-bit value.
+    let paper = |key: &str| ((get_i64(project, &[key], 0xffff_ffff) >> 24) & 0xff) as u8;
+
+    Ok(ClipWork {
+        width: size("DefaultPageWidth"),
+        height: size("DefaultPageHeight"),
+        dpi: raw_dpi.round().clamp(1.0, 4800.0) as u32,
+        color_type: get_i64(project, &["DefaultPageColorType"], 0),
+        paper_rgb: if get_i64(project, &["DefaultPageUsePaper"], 1) == 0 {
+            [255; 3]
+        } else {
+            ["Red", "Green", "Blue"].map(|c| paper(&format!("DefaultPagePaper{c}")))
+        },
+        tone_frequency: Some(get_f64(project, &["DefaultPageToneLine"], 60.0))
+            .filter(|lines| lines.is_finite() && *lines > 0.0)
+            .unwrap_or(60.0),
+        guides: clip_work_guides(project, unit, raw_dpi),
+        right_binding: get_i64(project, &["ComicBindPosition"], 0) == 1,
+        starts_right: get_i64(project, &["ComicStartPage"], 0) == 1,
+        vertical_scroll: get_i64(project, &["ComicShowStyle"], 0) == 1,
+        pages,
+    })
+}
+
+/// Print sizes, when the work uses them and they fit into each other.
+fn clip_work_guides(project: &SqlRow, unit: i64, dpi: f64) -> Option<ClipWorkGuides> {
+    if get_i64(project, &["DefaultPageUseCropFrame"], 0) == 0 {
+        return None;
+    }
+    let mm = |key: &str| {
+        convert_csp_canvas_dim_to_px(get_f64(project, &[key], 0.0), unit, dpi) * 25.4 / dpi
+    };
+    let paper = (mm("DefaultPageWidth"), mm("DefaultPageHeight"));
+    let trim = (mm("DefaultPageCropWidth"), mm("DefaultPageCropHeight"));
+    let inner = (mm("DefaultPageCropInnerWidth"), mm("DefaultPageCropInnerHeight"));
+    let bleed = mm("DefaultPageCropDitch");
+    let fits = |a: (f64, f64), b: (f64, f64)| a.0 <= b.0 && a.1 <= b.1;
+    let valid = paper.0.is_finite()
+        && paper.1.is_finite()
+        && trim.0 > 0.0
+        && trim.1 > 0.0
+        && inner.0 >= 0.0
+        && inner.1 >= 0.0
+        && bleed >= 0.0
+        && fits(inner, trim)
+        && fits((trim.0 + 2.0 * bleed, trim.1 + 2.0 * bleed), (paper.0 + 0.01, paper.1 + 0.01));
+    valid.then_some(ClipWorkGuides { trim, bleed, inner })
+}
+
+/// Color type for new layers of a `.clip` file, with the same values as `ClipWork::color_type`.
+pub fn clip_page_color_type(bytes: &[u8]) -> Option<i64> {
+    let conn = open_readonly_mem_sqlite(find_sqlite_data(&parse_csp_chunks(bytes), bytes)?).ok()?;
+    let canvas = query_table(&conn, &get_table_names(&conn), "Canvas");
+    get_opt_i64(canvas.first()?, &["CanvasDefaultColorTypeIndex"])
 }
 
 /// Parses a `.clip` / `.csp` / `.lip` file buffer natively using bundled rusqlite + flate2 + rayon,

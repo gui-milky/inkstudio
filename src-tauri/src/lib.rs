@@ -1,4 +1,6 @@
+mod clip_writer;
 pub mod clip_parser;
+mod csp_fonts;
 mod csp_import;
 mod dcomp_host;
 mod deep_link;
@@ -19,7 +21,10 @@ mod native_engine;
 mod native_tools;
 mod os_hotkeys;
 mod page_canvas;
+mod private_fonts;
 mod project;
+mod project_clip_import;
+mod project_export;
 mod prores;
 mod psd_parser;
 mod raster_journal;
@@ -185,11 +190,11 @@ fn legacy_sanitize_id(raw: &str) -> String {
 const ALLOWED_DOCUMENT_EXTS: &[&str] = &[
     "ink", "inkb", "psd", "psb", "clip", "csp", "lip", "sut", "sutg", "png", "jpg", "jpeg", "webp",
     "bmp", "gif", "svg", "avif", "ico", "tif", "tiff", "glb", "gltf", "obj", "cls", "json", "inkproj",
-    "sora", // .sora: read-only legacy migrator
+    "cmc", "sora", // .sora: read-only legacy migrator
 ];
 
 const DIRECT_SAVE_ALLOWED_EXTS: &[&str] =
-    &["ink", "inkproj", "psd", "psb", "png", "jpg", "jpeg", "webp"];
+    &["ink", "inkproj", "psd", "psb", "png", "jpg", "jpeg", "webp", "cbz", "pdf"];
 
 const DELETE_ALLOWED_EXTS: &[&str] = &[
     "ink", "psd", "psb", "clip", "csp", "png", "jpg", "jpeg", "webp", "bmp", "gif", "svg",
@@ -539,11 +544,19 @@ async fn validate_write_path(
     raw_path: &str,
     allowed_dirs: &[PathBuf],
 ) -> Result<PathBuf, String> {
+    validate_write_path_with(raw_path, allowed_dirs, DIRECT_SAVE_ALLOWED_EXTS)
+}
+
+fn validate_write_path_with(
+    raw_path: &str,
+    allowed_dirs: &[PathBuf],
+    extensions: &[&str],
+) -> Result<PathBuf, String> {
     if raw_path.is_empty() || raw_path.contains('\0') {
         return Err("Invalid file path".to_string());
     }
     let p = Path::new(raw_path);
-    let resolved = resolve_canonical_target_path(p, DIRECT_SAVE_ALLOWED_EXTS)?;
+    let resolved = resolve_canonical_target_path(p, extensions)?;
 
     let in_write_allowlist = AUTHORIZED_WRITE_PATHS
         .read()
@@ -835,6 +848,15 @@ async fn project_set_layout(
 }
 
 #[tauri::command]
+async fn project_set_page_numbers(
+    app: tauri::AppHandle,
+    path: String,
+    numbers: project::PageNumbers,
+) -> Result<project::ProjectSnapshot, String> {
+    run_project_op(&app, &path, move |p| project::set_page_numbers(p, numbers)).await
+}
+
+#[tauri::command]
 async fn project_set_settings(
     app: tauri::AppHandle,
     path: String,
@@ -897,6 +919,77 @@ async fn project_reorder_pages(
     ids: Vec<String>,
 ) -> Result<project::ProjectSnapshot, String> {
     run_project_op(&app, &path, move |p| project::reorder_pages(p, &ids)).await
+}
+
+/// Converts a Clip Studio Paint multi-page work (`.cmc`) into a new comic project at `path`.
+#[tauri::command]
+async fn project_import_clip(
+    app: tauri::AppHandle,
+    source: String,
+    path: String,
+) -> Result<Option<project_clip_import::ImportedProject>, String> {
+    if !has_allowed_extension(Path::new(&source), &[project_clip_import::CLIP_WORK_EXT])
+        || !has_allowed_extension(Path::new(&path), &[project::PROJECT_EXT])
+    {
+        return Err("Not a Clip Studio Paint multi-page file".to_string());
+    }
+    let allowed_dirs = get_allowed_base_dirs(&app);
+    let (source, _) = validate_read_path(&source, &allowed_dirs).await?;
+    let target = validate_write_path(&path, &allowed_dirs).await?;
+    tokio::task::spawn_blocking(move || {
+        let Some((project_path, imported)) =
+            project_clip_import::run(&source, &target, |done, total| {
+                let _ = app.emit(
+                    project_clip_import::PROGRESS_EVENT,
+                    project_export::ExportProgress { done, total },
+                );
+            })?
+        else {
+            return Ok(None);
+        };
+        register_allowed_path(&project_path);
+        register_project_pages(&project_path)?;
+        Ok(Some(imported))
+    })
+    .await
+    .map_err(|e| format!("Project worker failed: {e}"))?
+}
+
+/// Exports pages of a comic project. Returns the path written, or nothing when canceled.
+#[tauri::command]
+async fn project_export(
+    app: tauri::AppHandle,
+    path: String,
+    ids: Vec<String>,
+    target: String,
+    options: project_export::ExportOptions,
+    stamps: Vec<project_export::NumberStamp>,
+) -> Result<Option<String>, String> {
+    if !has_allowed_extension(Path::new(&target), &[options.extension()]) {
+        return Err("The file name does not match the export format".to_string());
+    }
+    let target = validate_write_path(&target, &get_allowed_base_dirs(&app)).await?;
+    native_engine::wait_for_init().await;
+    let events = app.clone();
+    run_project_op(&app, &path, move |p| {
+        project_export::run(p, &ids, &target, &options, &stamps, |done, total| {
+            let _ = events.emit(
+                project_export::PROGRESS_EVENT,
+                project_export::ExportProgress { done, total },
+            );
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+fn project_import_cancel() {
+    project_clip_import::cancel();
+}
+
+#[tauri::command]
+fn project_export_cancel() {
+    project_export::cancel();
 }
 
 #[tauri::command]
@@ -2061,6 +2154,20 @@ async fn native_engine_save_ink(
     })
 }
 
+/// Saves into the `.clip` file the document was opened from.
+#[tauri::command]
+async fn native_engine_save_clip(
+    app: tauri::AppHandle,
+    doc_id: String,
+    path: String,
+) -> Result<native_docs::SaveNativeClipResult, String> {
+    // Only this command may write `.clip` files: it keeps what the app does not know
+    let target = validate_write_path_with(&path, &get_allowed_base_dirs(&app), &["clip"])?;
+    tokio::task::spawn_blocking(move || native_docs::save_document_clip(&doc_id, &target))
+        .await
+        .map_err(|e| format!("Clip Studio Paint save worker failed: {e}"))?
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IncrementalSaveTarget {
@@ -3026,6 +3133,67 @@ async fn list_system_fonts() -> Result<Vec<String>, String> {
         .map_err(|e| format!("Failed to list system fonts: {}", e))
 }
 
+/// Runs `work` with the folder of the fonts that the user added to the app.
+async fn with_private_fonts<T: Send + 'static>(
+    app: tauri::AppHandle,
+    work: impl FnOnce(&Path) -> T + Send + 'static,
+) -> Result<T, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("No folder for fonts: {e}"))?
+        .join("fonts");
+    tokio::task::spawn_blocking(move || work(&dir))
+        .await
+        .map_err(|e| format!("Font worker failed: {e}"))
+}
+
+#[tauri::command]
+async fn private_fonts_list(app: tauri::AppHandle) -> Result<Vec<private_fonts::PrivateFont>, String> {
+    with_private_fonts(app, |dir| private_fonts::list(dir, system_fonts::list_system_font_families)).await
+}
+
+/// Adds the font file in the request body.
+#[tauri::command]
+async fn private_fonts_add(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<private_fonts::AddResult, String> {
+    let data = raw_body(&request)?.to_vec();
+    with_private_fonts(app, move |dir| {
+        private_fonts::add(dir, &data, system_fonts::list_system_font_families).into()
+    })
+    .await
+}
+
+/// Adds a font file that is on this computer, such as one of another program.
+#[tauri::command]
+async fn private_fonts_add_path(
+    app: tauri::AppHandle,
+    path: PathBuf,
+) -> Result<private_fonts::AddResult, String> {
+    with_private_fonts(app, move |dir| {
+        private_fonts::add_path(dir, &path, system_fonts::list_system_font_families).into()
+    })
+    .await
+}
+
+#[tauri::command]
+async fn private_fonts_read(
+    app: tauri::AppHandle,
+    id: String,
+    index: usize,
+) -> Result<tauri::ipc::Response, String> {
+    with_private_fonts(app, move |dir| private_fonts::read(dir, &id, index))
+        .await?
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn private_fonts_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    with_private_fonts(app, move |dir| private_fonts::remove(dir, &id)).await?
+}
+
 #[tauri::command]
 async fn get_scratch_disk_usage() -> Result<system_perf::ScratchDiskUsageReport, String> {
     tokio::task::spawn_blocking(system_perf::collect_scratch_disk_usage)
@@ -3677,7 +3845,10 @@ pub fn run() {
             write_allowed_file_binary,
             project_create,
             project_open,
+            project_import_clip,
+            project_import_cancel,
             project_set_layout,
+            project_set_page_numbers,
             project_set_settings,
             project_combine_pages,
             project_split_spread,
@@ -3686,6 +3857,8 @@ pub fn run() {
             project_remove_pages,
             project_reorder_pages,
             project_page_previews,
+            project_export,
+            project_export_cancel,
             take_pending_open_files,
             take_pending_deep_links,
             can_self_update,
@@ -3712,7 +3885,9 @@ pub fn run() {
             native_save_file_with_dialog,
             parse_sut_sqlite,
             parse_sutg_sqlite,
+            csp_import::csp_import_choose,
             csp_import::csp_import_scan,
+            csp_import::csp_import_scan_fonts,
             csp_import::csp_import_read_file,
             csp_import::csp_import_read_group,
             native_flate_compress,
@@ -3765,6 +3940,7 @@ pub fn run() {
             native_engine_open_file,
             native_engine_open_file_bytes,
             native_engine_save_ink,
+            native_engine_save_clip,
             native_engine_save_ink_incremental,
             native_prepare_incremental_save_path,
             native_engine_save_ink_with_dialog,
@@ -3864,6 +4040,7 @@ pub fn run() {
             native_tools::native_collab_remote_layer_dispose,
             native_tools::native_collab_remote_drafts_clear,
             native_tools::native_collab_encode_tiles,
+            native_tools::native_collab_shadow,
             native_tools::native_collab_apply_tile_delta,
             native_tools::native_collab_apply_tile_deltas,
             native_tools::native_collab_encode_mask,
@@ -3882,6 +4059,11 @@ pub fn run() {
             os_hotkeys_stop,
             get_system_hardware_info,
             list_system_fonts,
+            private_fonts_list,
+            private_fonts_add,
+            private_fonts_add_path,
+            private_fonts_read,
+            private_fonts_remove,
             get_scratch_disk_usage,
             apply_performance_config,
             purge_unused_scratch_files,

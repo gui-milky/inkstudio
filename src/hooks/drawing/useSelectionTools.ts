@@ -22,7 +22,6 @@ import {
   SelectionTileSnapshot,
 } from '../../utils/selectionUtils';
 import {
-  fromNativeLayerNodeMeta,
   isNativeCanvasActive,
   nativeDeselect,
   nativeSelectAll,
@@ -54,6 +53,7 @@ import {
   type NativeSelectionCombineMode,
   type NativeTransformSessionSnapshot,
   type NativeWandReferMode,
+  type NativeDocumentMetaSnapshot,
 } from '../../utils/nativeEngineBridge';
 import { documentStoreActions, toolStoreActions, useDocumentStore, useToolStore } from '../../stores';
 import { resolveSelectionCombineMode } from '../../utils/toolParams';
@@ -229,7 +229,8 @@ export interface UseSelectionToolsParams {
   updateLayerThumbnail: (layerId: string, immediate?: boolean) => void;
   pushHistoryStep: PushHistoryStepFn;
   showToast: (msg: string) => void;
-  onSyncNativeLayers?: (layers: LayerItem[], activeLayerId?: string) => void;
+  /** The engine has made a layer that the app does not have yet. */
+  onLayerMade?: (doc: NativeDocumentMetaSnapshot, layerId: string) => void;
   onSelectionClipboardUpdated?: (layerId?: string) => void;
   copySelectionToClipboard?: (
     selection: CanvasSelection,
@@ -327,7 +328,7 @@ export function useSelectionTools({
   flushPendingHistoryTasks,
   finishOpenText,
   updateLayerThumbnail,
-  onSyncNativeLayers,
+  onLayerMade,
   onSelectionClipboardUpdated,
   showToast,
 }: UseSelectionToolsParams): UseSelectionToolsResult {
@@ -548,12 +549,7 @@ export function useSelectionTools({
     void nativeSelectionMoveToNewLayer(newId, activeLayerId, docId)
       .then((snap) => {
         if (snap) {
-          if (Array.isArray(snap.layers) && snap.layers.length > 0) {
-            onSyncNativeLayers?.(
-              snap.layers.map(fromNativeLayerNodeMeta),
-              snap.activeLayerId ?? newId
-            );
-          }
+          onLayerMade?.(snap, newId);
           updateLayerThumbnail(activeLayerId, true);
           updateLayerThumbnail(newId, true);
           showToast(t('Moved selection to new layer'));
@@ -565,7 +561,7 @@ export function useSelectionTools({
     activeLayer,
     activeLayerId,
     flushPendingHistoryTasks,
-    onSyncNativeLayers,
+    onLayerMade,
     updateLayerThumbnail,
     showToast,
   ]);
@@ -582,12 +578,7 @@ export function useSelectionTools({
       .then((ok) => (ok ? nativeSelectionPaste(newId, docId) : null))
       .then((snap) => {
         if (snap) {
-          if (Array.isArray(snap.layers) && snap.layers.length > 0) {
-            onSyncNativeLayers?.(
-              snap.layers.map(fromNativeLayerNodeMeta),
-              snap.activeLayerId ?? newId
-            );
-          }
+          onLayerMade?.(snap, newId);
           updateLayerThumbnail(newId, true);
           showToast(t('Copied selection to new layer'));
         }
@@ -598,7 +589,7 @@ export function useSelectionTools({
     activeLayer,
     activeLayerId,
     flushPendingHistoryTasks,
-    onSyncNativeLayers,
+    onLayerMade,
     updateLayerThumbnail,
     showToast,
   ]);

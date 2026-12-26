@@ -19,13 +19,11 @@ import {
   createNativeDocument,
   deleteNativeLayer,
   ingestNativeDirtyRect,
-  nativeRasterizeVectorLayer,
+  removeNativeLayerMask,
   requestNativeThumbnails,
   runSerializedNativeCollabOp,
   syncNativeLayers,
 } from '../../utils/nativeEngineBridge';
-import { syncVectorObjectLayerToGrid } from '../../utils/vectorLayerRenderer';
-import { toNativeVectorStrokes } from '../drawing/useVectorDrawing';
 import { computeBatchDeleteLayers, isBackgroundLayerId } from './layerTreeOps';
 import { LayerManagerContext } from './types';
 import { useLiveLayers } from './useLiveLayers';
@@ -46,6 +44,23 @@ export function useLayerCollabSync(
     setSelectedLayerIds,
   } = ctx;
   const { liveDocument, syncLiveLayers, drawLiveLayer } = useLiveLayers(ctx);
+
+  /**
+   * Brings a peer's layer changes to the engine. The layer list alone never removes a mask there:
+   * a local removal has its own undo step, and the list may arrive before it.
+   */
+  const syncPeerLayers = useCallback(
+    async (docId: string, before: LayerItem[], after: LayerItem[]) => {
+      const masked = new Set(before.filter((l) => l.hasMask || l.maskCanvas).map((l) => l.id));
+      for (const { id, hasMask, maskCanvas } of after) {
+        if (!masked.has(id) || hasMask || maskCanvas) continue;
+        const live = liveDocument(docId)?.layers.find((l) => l.id === id);
+        if (live && !live.hasMask) await removeNativeLayerMask(docId, id, false, false);
+      }
+      await syncLiveLayers(docId);
+    },
+    [liveDocument, syncLiveLayers]
+  );
 
   const addRemoteLayer = useCallback(
     (
@@ -189,13 +204,12 @@ export function useLayerCollabSync(
       onCommitted?.(next);
 
       if (docId) {
-        void runSerializedNativeCollabOp(() => syncLiveLayers(docId))
-          .then(async () => {
-            if (!needsRender) return;
-            await drawLiveLayer(docId, layerId);
-            updateLayerThumbnail?.(layerId, true);
-          })
-          .catch(() => {});
+        void runSerializedNativeCollabOp(async () => {
+          await syncPeerLayers(docId, prev, next);
+          if (!needsRender) return;
+          await drawLiveLayer(docId, layerId);
+          updateLayerThumbnail?.(layerId, true);
+        }).catch(() => {});
       }
     },
     [
@@ -204,7 +218,7 @@ export function useLayerCollabSync(
       drawLiveLayer,
       layersRef,
       setLayers,
-      syncLiveLayers,
+      syncPeerLayers,
       updateLayerThumbnail,
     ]
   );
@@ -251,14 +265,13 @@ export function useLayerCollabSync(
       onCommitted?.(next);
 
       if (docId) {
-        void runSerializedNativeCollabOp(() => syncLiveLayers(docId))
-          .then(async () => {
-            for (const { id } of toRender) {
-              await drawLiveLayer(docId, id);
-              updateLayerThumbnail?.(id, true);
-            }
-          })
-          .catch(() => {});
+        void runSerializedNativeCollabOp(async () => {
+          await syncPeerLayers(docId, prev, next);
+          for (const { id } of toRender) {
+            await drawLiveLayer(docId, id);
+            updateLayerThumbnail?.(id, true);
+          }
+        }).catch(() => {});
       }
     },
     [
@@ -270,7 +283,7 @@ export function useLayerCollabSync(
       setActiveLayerId,
       setLayers,
       setSelectedLayerIds,
-      syncLiveLayers,
+      syncPeerLayers,
       thumbDebounceTimersRef,
       updateLayerThumbnail,
     ]
@@ -305,7 +318,7 @@ export function useLayerCollabSync(
         return next;
       });
 
-      if (!docId || msg.width <= 0 || msg.height <= 0) return;
+      if (!docId || msg.isMergedByEngine || msg.width <= 0 || msg.height <= 0) return;
 
       const bytes =
         msg.solidFill !== undefined
@@ -404,22 +417,14 @@ export function useLayerCollabSync(
         });
         await syncNativeLayers(docId, hydratedLayers, resolvedActive);
         for (const layer of hydratedLayers) {
-          if (layer.type === 'text' && layer.textData) {
-            syncVectorObjectLayerToGrid(layer, dims, docId);
-          } else if (layer.type === 'vector' && layer.vectorStrokes?.length) {
-            await nativeRasterizeVectorLayer(
-              layer.id,
-              toNativeVectorStrokes(layer.vectorStrokes),
-              false,
-              docId
-            );
-          }
+          if (layer.textData || layer.vectorStrokes?.length) await drawLiveLayer(docId, layer.id);
         }
       }).catch((err) => console.warn('[Collab] Remote document sync failed:', err));
     },
     [
       activeSessionIdRef,
       dimensionsRef,
+      drawLiveLayer,
       layersRef,
       setActiveLayerId,
       setLayers,

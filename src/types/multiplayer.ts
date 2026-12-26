@@ -151,6 +151,7 @@ export type MultiplayerMessageType =
   | 'DOC_SYNC_RESPONSE'
   | 'CANVAS_PING'
   | 'BINARY_TILE'
+  | 'TILE_VERDICT'
   | 'SELECTIVE_UNDO'
   | 'STATE_CHECKSUM_AUDIT'
   | 'TILE_RESYNC_REQUEST'
@@ -262,6 +263,8 @@ export interface JoinAcceptedMessage extends BaseMultiplayerMessage {
   assignedRole?: CollabRole;
   isReconnect?: boolean;
   serverSeq?: number;
+  /** See `DocSyncResponseMessage.tileVersions`. */
+  tileVersions?: boolean;
 }
 
 export interface PeerJoinedMessage extends BaseMultiplayerMessage {
@@ -456,6 +459,8 @@ export interface LayerActionMessage extends BaseMultiplayerMessage {
   newName?: string;
   visible?: boolean;
   opacity?: number;
+  /** `LAYER_CLEAR`: asks the room to confirm at which version the layer became empty. */
+  token?: number;
 }
 
 export interface LayerUpdateMessage extends BaseMultiplayerMessage {
@@ -486,6 +491,8 @@ export interface LayerMaskDataMessage extends BaseMultiplayerMessage {
   solidFill?: number;
   /** 1-byte-per-pixel grayscale luminance values (width * height), null when solidFill is used. */
   data: Uint8Array | null;
+  /** The engine merges the pixels itself (`NativeTileApplyPipeline`); only the layer list is left. */
+  isMergedByEngine?: boolean;
 }
 
 export interface PerspectiveRulerSyncMessage extends BaseMultiplayerMessage {
@@ -531,6 +538,20 @@ export interface DocSyncResponseMessage extends BaseMultiplayerMessage {
   perspectiveRuler?: PerspectiveRuler | null;
   straightRuler?: StraightRuler | null;
   animationTimeline?: AnimationTimeline | null;
+  /** The room refuses tiles built on an outdated version and answers with `TILE_VERDICT`. */
+  tileVersions?: boolean;
+}
+
+/** The room's answer to an own versioned tile (or, with `wholeLayer`, to a `LAYER_CLEAR`). */
+export interface TileVerdictMessage extends BaseMultiplayerMessage {
+  type: 'TILE_VERDICT';
+  layerId: string;
+  token: number;
+  tileX: number;
+  tileY: number;
+  wholeLayer: boolean;
+  /** Room version the tile became, 0 = refused: somebody else changed it first. */
+  version: number;
 }
 
 export interface CanvasPingMessage extends BaseMultiplayerMessage {
@@ -650,6 +671,7 @@ export type MultiplayerMessage =
   | DocSyncResponseMessage
   | CanvasPingMessage
   | TileStreamMessage
+  | TileVerdictMessage
   | SelectiveUndoMessage
   | StateChecksumAuditMessage
   | TileResyncRequestMessage

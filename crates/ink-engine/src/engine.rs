@@ -841,6 +841,25 @@ fn normalize_angle_deg(deg: f32) -> f32 {
 
 /// Exact unique raster tile coords a stroke commit changed (deltas + tiles that became empty),
 /// sorted row-major. Mask / impasto deltas are excluded: they never travel as raster tiles.
+/// Tiles a peer changed since this stroke first touched them, in their current state without the
+/// stroke.
+fn tiles_changed_under_stroke(
+    layer: &crate::document::LayerNode,
+    stroke: &ActiveGpuStroke,
+) -> HashMap<TileCoord, Option<Arc<TileData>>> {
+    let grid = &layer.grid;
+    let now = |c| match stroke.is_mask_stroke {
+        true => grid.mask_without_live_stroke(c),
+        false => grid.tile_without_live_stroke(c),
+    };
+    stroke
+        .before_epochs
+        .iter()
+        .filter(|(c, &seen)| layer.grid.remote_epochs.get(c).copied().unwrap_or(0) != seen)
+        .map(|(&c, _)| (c, now(c)))
+        .collect()
+}
+
 pub(crate) fn stroke_touched_raster_coords(
     deltas: &[crate::tiles::CowTileDelta],
     cleared: &[TileCoord],
@@ -3373,11 +3392,13 @@ impl EngineThreadState {
             Mask {
                 batch: crate::brush::CommittedTileBatch,
                 scratch: Arc<dyn ScratchBackend>,
+                painted_on: HashMap<TileCoord, Arc<TileData>>,
             },
             Raster {
                 batch: crate::brush::CommittedTileBatch,
                 scratch: Arc<dyn ScratchBackend>,
                 mono_thresh: u8,
+                painted_on: SparseLayerGrid,
             },
         }
 
@@ -3446,7 +3467,11 @@ impl EngineThreadState {
                 self.renderer
                     .invalidate_layer_tiles(&active.doc_id, &mask_tmp_id);
                 match commit_res {
-                    Ok(batch) => GpuCommitResult::Mask { batch, scratch },
+                    Ok(batch) => GpuCommitResult::Mask {
+                        batch,
+                        scratch,
+                        painted_on: mask_tiles,
+                    },
                     Err(err) => {
                         eprintln!("[ink-engine] GPU mask stroke commit failed: {err}");
                         self.renderer.clear_live_stroke();
@@ -3473,6 +3498,7 @@ impl EngineThreadState {
                     batch,
                     scratch,
                     mono_thresh,
+                    painted_on: base_subset,
                 },
                 Err(err) => {
                     eprintln!("[ink-engine] GPU stroke commit failed: {err}");
@@ -3539,7 +3565,8 @@ impl EngineThreadState {
                                 TILE_SIZE as u32,
                             ));
                         }
-                        let (mut all_deltas, cleared) =
+                        let moved = tiles_changed_under_stroke(layer, &active);
+                        let (mut all_deltas, mut cleared) =
                             layer.grid.apply_gpu_committed_tiles_with_epochs(
                                 &active.layer_id,
                                 batch.color_tiles,
@@ -3547,6 +3574,15 @@ impl EngineThreadState {
                                 Some(&active.before_epochs),
                                 mono_thresh,
                             );
+                        // Natural media paint on a copy of the canvas taken at first touch.
+                        crate::collab::rebase_finished_stroke(
+                            &mut layer.grid,
+                            &mut all_deltas,
+                            &mut cleared,
+                            &moved,
+                            |c| active.before_tiles.get(&c).cloned().flatten(),
+                            Some(scratch.as_ref()),
+                        );
                         if !batch.impasto_tiles.is_empty() {
                             let before_imp = match &active.kind {
                                 ActiveStrokeKind::NaturalPaint {
@@ -3578,12 +3614,24 @@ impl EngineThreadState {
                             scratch,
                         )
                     }
-                    GpuCommitResult::Mask { batch, scratch } => {
-                        let (mask_deltas, _) = layer.grid.apply_gpu_committed_mask_tiles_with_epochs(
+                    GpuCommitResult::Mask {
+                        batch,
+                        scratch,
+                        painted_on,
+                    } => {
+                        let moved = tiles_changed_under_stroke(layer, &active);
+                        let (mut mask_deltas, _) = layer.grid.apply_gpu_committed_mask_tiles_with_epochs(
                             &active.layer_id,
                             batch.tiles,
                             &active.before_mask_tiles,
                             Some(&active.before_epochs),
+                        );
+                        crate::collab::rebase_finished_mask_stroke(
+                            &mut layer.grid,
+                            &mut mask_deltas,
+                            &moved,
+                            |c| painted_on.get(&c).cloned(),
+                            Some(scratch.as_ref()),
                         );
                         layer.meta.mask_version = Some(layer.grid.mask_version);
                         (
@@ -3599,14 +3647,26 @@ impl EngineThreadState {
                         batch,
                         scratch,
                         mono_thresh,
+                        painted_on,
                     } => {
                         let drect = batch.dirty_rect;
-                        let (deltas, cleared) = layer.grid.apply_gpu_committed_tiles_with_epochs(
-                            &active.layer_id,
-                            batch.tiles,
-                            &active.before_tiles,
-                            Some(&active.before_epochs),
-                            mono_thresh,
+                        let moved = tiles_changed_under_stroke(layer, &active);
+                        let (mut deltas, mut cleared) =
+                            layer.grid.apply_gpu_committed_tiles_with_epochs(
+                                &active.layer_id,
+                                batch.tiles,
+                                &active.before_tiles,
+                                Some(&active.before_epochs),
+                                mono_thresh,
+                            );
+                        // The GPU composited onto the tiles as they were at pen-up.
+                        crate::collab::rebase_finished_stroke(
+                            &mut layer.grid,
+                            &mut deltas,
+                            &mut cleared,
+                            &moved,
+                            |c| painted_on.tiles.get(&c).cloned(),
+                            Some(scratch.as_ref()),
                         );
                         let dlods =
                             layer.grid.dirty_lods.each_mut().map(|set| set.drain().collect());
@@ -4073,6 +4133,14 @@ impl EngineThreadState {
                 };
                 let _ = reply.send(res);
             }
+            EngineCommand::RenderSnapshotFlattened { doc, options, reply } => {
+                let res = self.renderer.render_document_flattened(&doc, None, &options);
+                let no_active_docs = self.documents.read().active_document().is_none();
+                self.renderer.invalidate_document(&doc.id, no_active_docs);
+                *self.shared_pool_stats.write() = self.renderer.gpu_pool_stats();
+                self.dirty = true;
+                let _ = reply.send(res);
+            }
             EngineCommand::RenderLayerThumbnail {
                 doc_id,
                 layer_id,
@@ -4224,6 +4292,7 @@ impl EngineThreadState {
                     self.dirty = true;
                 }
                 cmd @ EngineCommand::RenderDocumentFlattened { .. }
+                | cmd @ EngineCommand::RenderSnapshotFlattened { .. }
                 | cmd @ EngineCommand::RenderLayerThumbnail { .. } => {
                     if self.is_any_stroke_active() {
                         self.deferred_readback_cmds.push_back(cmd);

@@ -36,6 +36,12 @@ const CrashRecoveryModal = React.lazy(() =>
 const NewProjectModal = React.lazy(() =>
   import('./NewProjectModal').then((m) => ({ default: m.NewProjectModal }))
 );
+const ExportPagesModal = React.lazy(() =>
+  import('./ExportPagesModal').then((m) => ({ default: m.ExportPagesModal }))
+);
+const PageNumbersModal = React.lazy(() =>
+  import('./PageNumbersModal').then((m) => ({ default: m.PageNumbersModal }))
+);
 const NewCanvasModal = React.lazy(() =>
   import('./NewCanvasModal').then((m) => ({ default: m.NewCanvasModal }))
 );
@@ -50,6 +56,9 @@ const ResizeCanvasModal = React.lazy(() =>
 );
 const SettingsModal = React.lazy(() =>
   import('./SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const FontsModal = React.lazy(() =>
+  import('./FontsModal').then((m) => ({ default: m.FontsModal }))
 );
 const AboutModal = React.lazy(() =>
   import('./AboutModal').then((m) => ({ default: m.AboutModal }))
@@ -263,6 +272,8 @@ export const ModalHost: React.FC<ModalHostProps> = React.memo(
     const crashedSessions = useUiStore((s) => s.crashedSessions);
     const isNewCanvasModalOpen = useUiStore((s) => s.isNewCanvasModalOpen);
     const isNewProjectModalOpen = useUiStore((s) => s.isNewProjectModalOpen);
+    const isExportPagesModalOpen = useUiStore((s) => s.isExportPagesModalOpen);
+    const isPageNumbersModalOpen = useUiStore((s) => s.isPageNumbersModalOpen);
     const isProjectSettingsModalOpen = useUiStore((s) => s.isProjectSettingsModalOpen);
     const project = useProjectStore((s) => s.project);
     const isCanvasTextureModalOpen = useUiStore((s) => s.isCanvasTextureModalOpen);
@@ -272,6 +283,7 @@ export const ModalHost: React.FC<ModalHostProps> = React.memo(
     const settingsModalInitialTab = useUiStore((s) => s.settingsModalInitialTab);
     const settingsModalInitialSearch = useUiStore((s) => s.settingsModalInitialSearch);
     const isAboutModalOpen = useUiStore((s) => s.isAboutModalOpen);
+    const isFontsModalOpen = useUiStore((s) => s.isFontsModalOpen);
     const appSettings = useUiStore((s) => s.appSettings);
     const tonalModalState = useUiStore((s) => s.tonalModalState);
     const filterModalState = useUiStore((s) => s.filterModalState);
@@ -337,6 +349,17 @@ export const ModalHost: React.FC<ModalHostProps> = React.memo(
           </React.Suspense>
         )}
 
+        {isExportPagesModalOpen && (
+          <React.Suspense fallback={null}>
+            <ExportPagesModal onClose={() => uiStoreActions.setExportPagesModalOpen(false)} />
+          </React.Suspense>
+        )}
+
+        {isPageNumbersModalOpen && (
+          <React.Suspense fallback={null}>
+            <PageNumbersModal onClose={() => uiStoreActions.setPageNumbersModalOpen(false)} />
+          </React.Suspense>
+        )}
         {isProjectSettingsModalOpen && project && (
           <React.Suspense fallback={null}>
             <NewProjectModal
@@ -388,6 +411,12 @@ export const ModalHost: React.FC<ModalHostProps> = React.memo(
               onUpdateSettings={handleUpdateSettings}
               onShowToast={showToast}
             />
+          </React.Suspense>
+        )}
+
+        {isFontsModalOpen && (
+          <React.Suspense fallback={null}>
+            <FontsModal onClose={() => uiStoreActions.setFontsModalOpen(false)} />
           </React.Suspense>
         )}
 

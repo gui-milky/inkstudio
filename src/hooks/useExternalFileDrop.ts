@@ -1,3 +1,4 @@
+import { useDocumentStore } from '../stores';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ExternalDropZoneKind,
@@ -122,8 +123,8 @@ export function useExternalFileDrop({
         const model3D = filterDropped3DModelFiles(fileList);
         if (model3D.accepted.length > 0) {
           try {
-            await import3DModelFile(model3D.accepted[0]);
-            return 1;
+            for (const file of model3D.accepted) await import3DModelFile(file);
+            return model3D.accepted.length;
           } catch (err) {
             console.warn('Dropped 3D model import failed:', err);
             showToast(t('Failed to import dropped 3D model.'));
@@ -164,6 +165,7 @@ export function useExternalFileDrop({
       // Collab: viewers cannot add layers; refuse before any native import runs.
       if (!guardCollabEdit([])) return 0;
       const importedNames: string[] = [];
+      const docId = useDocumentStore.getState().activeDocumentId;
       let failedCount = 0;
 
       // Import in reverse order so the first dropped file lands at the top and stays active.
@@ -182,7 +184,7 @@ export function useExternalFileDrop({
         }
       }
 
-      if (importedNames.length > 0) {
+      if (importedNames.length > 0 && useDocumentStore.getState().activeDocumentId === docId) {
         onMarkDirty();
         if (topCreatedId) {
           onImageImported?.(topCreatedId);
@@ -213,9 +215,10 @@ export function useExternalFileDrop({
         const model3DPaths = filterDropped3DModelPaths(paths);
         if (model3DPaths.accepted.length > 0) {
           try {
-            const modelFile = await readTauriDropped3DModelFile(model3DPaths.accepted[0]);
-            await import3DModelFile(modelFile);
-            return 1;
+            for (const path of model3DPaths.accepted) {
+              await import3DModelFile(await readTauriDropped3DModelFile(path));
+            }
+            return model3DPaths.accepted.length;
           } catch (err) {
             console.warn('Failed to read or load dropped 3D model file:', err);
             showToast(t('Failed to read dropped 3D model file.'));
@@ -267,6 +270,7 @@ export function useExternalFileDrop({
 
       if (!guardCollabEdit([])) return 0;
       const importedNames: string[] = [];
+      const docId = useDocumentStore.getState().activeDocumentId;
       let decodeFailedCount = 0;
       let currentTarget: LayerInsertTarget | undefined = target;
       let topCreatedId: string | null = null;
@@ -282,7 +286,7 @@ export function useExternalFileDrop({
         }
       }
 
-      if (importedNames.length > 0) {
+      if (importedNames.length > 0 && useDocumentStore.getState().activeDocumentId === docId) {
         onMarkDirty();
         if (topCreatedId) {
           onImageImported?.(topCreatedId);

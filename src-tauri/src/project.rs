@@ -27,11 +27,16 @@ const PAGES_DIR: &str = "pages";
 const REMOVED_DIR: &str = "removed";
 const MAX_PROJECT_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 500;
-const MAX_PAGE_DIM: u32 = 32_768;
+pub(crate) const MAX_PAGE_DIM: u32 = 32_768;
 /// Same limit as `MAX_CANVAS_DIM` in src/utils/canvasResizeCrop.ts.
 const MAX_SPREAD_WIDTH: u32 = 20_000;
-const MM_PER_INCH: f64 = 25.4;
+pub(crate) const MM_PER_INCH: f64 = 25.4;
 const DEFAULT_FRAME_MARGIN_MM: f64 = 15.0;
+// Same limits as in src/utils/pageNumbers.ts.
+const MAX_START_NUMBER: u32 = 9999;
+const MAX_NUMBER_SIZE_MM: f64 = 20.0;
+const MAX_NUMBER_MARGIN_MM: f64 = 500.0;
+const MAX_FONT_FAMILY_BYTES: usize = 500;
 
 /// Serializes read-modify-write cycles on project files.
 static PROJECT_LOCK: Mutex<()> = Mutex::new(());
@@ -69,6 +74,64 @@ pub struct PageSpec {
     pub guides: Option<PrintGuides>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NumberColor {
+    Black,
+    White,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NumberEdge {
+    Top,
+    Bottom,
+}
+
+/// Horizontal place, seen from the binding of the book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NumberPlace {
+    Outer,
+    Center,
+    Inner,
+}
+
+/// Page numbers shown over the pages and drawn on export. The page files do not contain them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageNumbers {
+    pub enabled: bool,
+    /// Number of the first page of the project.
+    pub start: u32,
+    /// First page that shows its number, counted from 1. A spread counts as two pages.
+    pub first_page: u32,
+    pub font_family: String,
+    /// Height of the digits.
+    pub size_mm: f64,
+    pub color: NumberColor,
+    /// Outline in the opposite color.
+    pub outline: bool,
+    pub edge: NumberEdge,
+    pub place: NumberPlace,
+    /// Distances from the trim edge, or from the paper edge without print guides.
+    pub margin_x_mm: f64,
+    pub margin_y_mm: f64,
+}
+
+impl PageNumbers {
+    fn validate(&self) -> Result<(), String> {
+        let margin_ok = |mm: f64| (0.0..=MAX_NUMBER_MARGIN_MM).contains(&mm);
+        let valid = self.start <= MAX_START_NUMBER
+            && (1..=2 * MAX_PAGES as u32).contains(&self.first_page)
+            && (1.0..=MAX_NUMBER_SIZE_MM).contains(&self.size_mm)
+            && margin_ok(self.margin_x_mm)
+            && margin_ok(self.margin_y_mm)
+            && self.font_family.len() <= MAX_FONT_FAMILY_BYTES;
+        valid.then_some(()).ok_or_else(|| "The page number settings are invalid".to_string())
+    }
+}
+
 /// Reading layout of the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -91,12 +154,15 @@ struct PageEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ProjectFile {
     format: String,
     version: u32,
     title: String,
     layout: PageLayout,
     page: PageSpec,
+    #[serde(default)]
+    page_numbers: Option<PageNumbers>,
     pages: Vec<PageEntry>,
 }
 
@@ -117,6 +183,7 @@ pub struct ProjectSnapshot {
     pub title: String,
     pub layout: PageLayout,
     pub page: PageSpec,
+    pub page_numbers: Option<PageNumbers>,
     pub pages: Vec<ProjectPageSnapshot>,
 }
 
@@ -224,6 +291,9 @@ fn load(project_path: &Path) -> Result<ProjectFile, String> {
         return Err("This project was made with a newer version of Ink Studio".to_string());
     }
     project.page.validate()?;
+    if let Some(numbers) = &project.page_numbers {
+        numbers.validate()?;
+    }
     let mut ids = HashSet::new();
     let mut files = HashSet::new();
     for page in &project.pages {
@@ -242,7 +312,7 @@ fn store(project_path: &Path, project: &ProjectFile) -> Result<(), String> {
     write_file_atomic(project_path, &json)
 }
 
-fn is_regular_file(path: &Path) -> bool {
+pub(crate) fn is_regular_file(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
 }
 
@@ -253,6 +323,7 @@ fn snapshot(project_path: &Path, project: ProjectFile) -> Result<ProjectSnapshot
         title: project.title,
         layout: project.layout,
         page: project.page,
+        page_numbers: project.page_numbers,
         pages: project
             .pages
             .into_iter()
@@ -418,6 +489,40 @@ pub fn create(
     page: PageSpec,
     page_count: usize,
 ) -> Result<(PathBuf, ProjectSnapshot), String> {
+    let spec = page.clone();
+    create_with(target, layout, page, page_count, |pages_dir, names, new_files| {
+        write_blank_pages(pages_dir, &spec, names, page_count, new_files)
+    })
+}
+
+/// Creates a project with one page per document. `load` gets the page index and returns the
+/// document and whether it is a spread; only one is in memory at a time.
+pub(crate) fn create_from_documents(
+    target: &Path,
+    layout: PageLayout,
+    page: PageSpec,
+    page_count: usize,
+    mut load: impl FnMut(usize, &str) -> Result<(Document, bool), String>,
+) -> Result<(PathBuf, ProjectSnapshot), String> {
+    create_with(target, layout, page, page_count, |pages_dir, names, new_files| {
+        (0..page_count)
+            .map(|index| {
+                let id = random_id()?;
+                let (doc, spread) = load(index, &id)?;
+                write_page(pages_dir, names, new_files, &doc, id, spread)
+            })
+            .collect()
+    })
+}
+
+/// Makes the project folder, lets `write_pages` fill it and removes it again on failure.
+fn create_with(
+    target: &Path,
+    layout: PageLayout,
+    page: PageSpec,
+    page_count: usize,
+    write_pages: impl FnOnce(&Path, &mut PageNames, &mut NewFiles) -> Result<Vec<PageEntry>, String>,
+) -> Result<(PathBuf, ProjectSnapshot), String> {
     page.validate()?;
     check_page_total(page_count)?;
     let title = target
@@ -442,13 +547,14 @@ pub fn create(
         let pages_dir = pages_dir(&project_path)?;
         let mut new_files = NewFiles(Vec::new());
         let mut names = PageNames { next: 1 };
-        let pages = write_blank_pages(&pages_dir, &page, &mut names, page_count, &mut new_files)?;
+        let pages = write_pages(&pages_dir, &mut names, &mut new_files)?;
         let project = ProjectFile {
             format: PROJECT_FORMAT.to_string(),
             version: PROJECT_VERSION,
             title,
             layout,
             page,
+            page_numbers: None,
             pages,
         };
         store(&project_path, &project)?;
@@ -473,6 +579,14 @@ pub fn open(project_path: &Path) -> Result<ProjectSnapshot, String> {
 pub fn set_layout(project_path: &Path, layout: PageLayout) -> Result<ProjectSnapshot, String> {
     modify(project_path, |project| {
         project.layout = layout;
+        Ok(())
+    })
+}
+
+pub fn set_page_numbers(project_path: &Path, numbers: PageNumbers) -> Result<ProjectSnapshot, String> {
+    numbers.validate()?;
+    modify(project_path, |project| {
+        project.page_numbers = Some(numbers);
         Ok(())
     })
 }
@@ -773,6 +887,55 @@ pub fn reorder_pages(project_path: &Path, ids: &[String]) -> Result<ProjectSnaps
     })
 }
 
+pub(crate) struct ExportPage {
+    pub id: String,
+    /// Page number from 1, that of the first page for a spread.
+    pub number: usize,
+    pub spread: bool,
+    pub path: PathBuf,
+}
+
+/// Pages chosen for an export, in reading order.
+pub(crate) struct ExportPages {
+    pub binding: Side,
+    pub guides: Option<PrintGuides>,
+    /// Number of pages in the whole project. A spread counts as two.
+    pub total: usize,
+    pub pages: Vec<ExportPage>,
+}
+
+pub(crate) fn export_pages(project_path: &Path, ids: &[String]) -> Result<ExportPages, String> {
+    let project = load(project_path)?;
+    let dir = pages_dir(project_path)?;
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut total = 0;
+    let mut pages = Vec::new();
+    for page in &project.pages {
+        let number = total + 1;
+        total += if page.spread { 2 } else { 1 };
+        if !wanted.contains(page.id.as_str()) {
+            continue;
+        }
+        if let Some(name) = page_file_name(&page.file) {
+            pages.push(ExportPage {
+                id: page.id.clone(),
+                number,
+                spread: page.spread,
+                path: dir.join(name),
+            });
+        }
+    }
+    if pages.is_empty() || pages.len() != wanted.len() {
+        return Err("The chosen pages do not match the project".to_string());
+    }
+    Ok(ExportPages {
+        binding: project.layout.binding,
+        guides: project.page.guides,
+        total,
+        pages,
+    })
+}
+
 pub fn page_previews(project_path: &Path, ids: &[String]) -> Result<Vec<PagePreview>, String> {
     let project = load(project_path)?;
     let dir = project_dir(project_path)?;
@@ -792,13 +955,13 @@ pub fn page_previews(project_path: &Path, ids: &[String]) -> Result<Vec<PagePrev
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    struct TempDir(PathBuf);
+    pub(crate) struct TempDir(pub PathBuf);
 
     impl TempDir {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let dir = std::env::temp_dir().join(format!("inkstudio_project_{}", random_id().unwrap()));
             std::fs::create_dir(&dir).unwrap();
             Self(std::fs::canonicalize(dir).unwrap())
@@ -833,11 +996,11 @@ mod tests {
         }
     }
 
-    fn make(tmp: &TempDir, count: usize) -> (PathBuf, ProjectSnapshot) {
+    pub(crate) fn make(tmp: &TempDir, count: usize) -> (PathBuf, ProjectSnapshot) {
         create(&tmp.0.join("Manga.inkproj"), LAYOUT, spec(), count).unwrap()
     }
 
-    fn ids(snap: &ProjectSnapshot) -> Vec<String> {
+    pub(crate) fn ids(snap: &ProjectSnapshot) -> Vec<String> {
         snap.pages.iter().map(|p| p.id.clone()).collect()
     }
 
@@ -943,6 +1106,44 @@ mod tests {
         assert_eq!(std::fs::read_dir(tmp.0.join("Manga/removed")).unwrap().count(), 1);
         assert!(remove_pages(&path, &ids(&left)).is_err());
         assert_eq!(open(&path).unwrap().pages.len(), 4);
+    }
+
+    #[test]
+    fn keeps_page_numbers_and_opens_projects_without_them() {
+        let tmp = TempDir::new();
+        let (path, snap) = make(&tmp, 2);
+        assert_eq!(snap.page_numbers, None);
+        // A project file from before this setting
+        let json = std::fs::read_to_string(&path).unwrap();
+        let old: String = json.lines().filter(|l| !l.contains("pageNumbers")).collect();
+        assert_ne!(json.lines().collect::<String>(), old);
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(open(&path).unwrap().page_numbers, None);
+
+        // As sent by the dialog
+        let numbers: PageNumbers = serde_json::from_str(
+            r#"{"enabled":true,"start":0,"firstPage":2,"fontFamily":"Arial, sans-serif",
+                "sizeMm":3,"color":"white","outline":true,"edge":"bottom","place":"outer",
+                "marginXMm":8,"marginYMm":7.5}"#,
+        )
+        .unwrap();
+        set_page_numbers(&path, numbers.clone()).unwrap();
+        let mut order = ids(&snap);
+        order.reverse();
+        reorder_pages(&path, &order).unwrap();
+        assert_eq!(open(&path).unwrap().page_numbers, Some(numbers.clone()));
+
+        for bad in [
+            PageNumbers { start: 10_000, ..numbers.clone() },
+            PageNumbers { first_page: 0, ..numbers.clone() },
+            PageNumbers { size_mm: 0.0, ..numbers.clone() },
+            PageNumbers { size_mm: f64::NAN, ..numbers.clone() },
+            PageNumbers { margin_x_mm: -1.0, ..numbers.clone() },
+            PageNumbers { font_family: "a".repeat(501), ..numbers.clone() },
+        ] {
+            assert!(set_page_numbers(&path, bad).is_err());
+        }
+        assert_eq!(open(&path).unwrap().page_numbers, Some(numbers));
     }
 
     #[test]

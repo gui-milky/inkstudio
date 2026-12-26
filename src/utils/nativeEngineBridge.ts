@@ -15,6 +15,7 @@ import type {
   TonePosterizeStep,
 } from '../types/editor';
 import type { CelFolder } from './celFolder';
+import { insertLayerFromSnapshot } from './layerSnapshot';
 import { applyStrokeListChange, strokeListChange, type StrokeListChange } from './vectorEngine';
 import type { PerspectiveRuler, StraightRuler } from '../types/perspective';
 import type {
@@ -2616,6 +2617,15 @@ export async function saveNativeInkDocument(
   });
 }
 
+/** Saves into the `.clip` file the document was opened from. */
+export async function saveNativeClipDocument(
+  docId: string,
+  path: string
+): Promise<Pick<NativeSaveInkResult, 'bytesWritten' | 'previewDataUrl'>> {
+  await whenNativeVectorRasterIdle();
+  return invokeNative('native_engine_save_clip', { docId, path });
+}
+
 export interface NativeIncrementalSaveTarget {
   path: string;
   fileName: string;
@@ -2719,12 +2729,14 @@ export async function addNativeLayer(
   insertIndex?: number,
   recordHistory: boolean = true
 ): Promise<NativeDocumentMetaSnapshot | null> {
-  return inVectorRasterOrder(async () => {
+  return sendLayerOrder(docId, async (unknown) => {
     if (!(await ensureNativeBridgeActive())) return null;
+    const isBelow = (made: EngineLayer) =>
+      (insertIndex ?? 0) > snapshotLayers(made).findIndex((l) => l.id === made.layerId);
     return invokeNative<NativeDocumentMetaSnapshot>('native_engine_add_layer', {
       docId,
       layer: toNativeLayerNodeMeta(layer),
-      insertIndex: insertIndex ?? null,
+      insertIndex: insertIndex === undefined ? null : insertIndex + unknown.filter(isBelow).length,
       recordHistory,
     });
   });
@@ -2768,11 +2780,11 @@ export async function reorderNativeLayers(
   parentOverrides?: Record<string, string | null>,
   recordHistory: boolean = true
 ): Promise<NativeDocumentMetaSnapshot | null> {
-  return inVectorRasterOrder(async () => {
+  return sendLayerOrder(docId, async (unknown) => {
     if (!(await ensureNativeBridgeActive())) return null;
     return invokeNative<NativeDocumentMetaSnapshot>('native_engine_reorder_layers', {
       docId,
-      orderedIds,
+      orderedIds: withUnknownIds(unknown, orderedIds, parentOverrides),
       parentOverrides: parentOverrides ?? null,
       recordHistory,
     });
@@ -2808,12 +2820,17 @@ export async function syncNativeLayers(
     documentStateDelta?: DocumentStateDelta;
   }
 ): Promise<NativeDocumentMetaSnapshot | null> {
-  const sync = async () => {
+  const sync = async (unknown: EngineLayer[]) => {
     if (!(await ensureNativeBridgeActive())) return null;
+    const list = unknown.reduce(
+      (known, made) => insertLayerFromSnapshot(known, snapshotLayers(made), made.layerId),
+      layers
+    );
     return invokeNative<NativeDocumentMetaSnapshot>('native_engine_sync_layers', {
       docId,
-      layers: layers.map(toNativeLayerNodeMeta),
-      activeLayerId: activeLayerId ?? null,
+      layers: list.map(toNativeLayerNodeMeta),
+      // Rust has made the new layer the active one
+      activeLayerId: list === layers ? (activeLayerId ?? null) : null,
       recordHistory: options?.recordHistory ?? false,
       historyLabel: options?.historyLabel ?? null,
       duplicates: options?.duplicates ?? [],
@@ -2821,7 +2838,7 @@ export async function syncNativeLayers(
     });
   };
   // An older list must never arrive after a newer one, or after an edit or undo of its content
-  return inVectorRasterOrder(sync);
+  return sendLayerOrder(docId, sync);
 }
 
 export function setNativeActiveLayer(
@@ -3773,10 +3790,12 @@ export async function nativeSelectionPaste(
   docId?: string | null
 ): Promise<NativeDocumentMetaSnapshot | null> {
   if (!isTauriDesktopRuntime()) return null;
-  return invokeNative<NativeDocumentMetaSnapshot | null>('native_selection_paste', {
-    docId: docId ?? null,
-    newLayerId,
-  });
+  return makeLayerInEngine(newLayerId, () =>
+    invokeNative<NativeDocumentMetaSnapshot | null>('native_selection_paste', {
+      docId: docId ?? null,
+      newLayerId,
+    })
+  );
 }
 
 export async function nativeSelectionMoveToNewLayer(
@@ -3785,11 +3804,13 @@ export async function nativeSelectionMoveToNewLayer(
   docId?: string | null
 ): Promise<NativeDocumentMetaSnapshot | null> {
   if (!isTauriDesktopRuntime()) return null;
-  return invokeNative<NativeDocumentMetaSnapshot | null>('native_selection_move_to_new_layer', {
-    docId: docId ?? null,
-    srcLayerId: srcLayerId ?? null,
-    newLayerId,
-  });
+  return makeLayerInEngine(newLayerId, () =>
+    invokeNative<NativeDocumentMetaSnapshot | null>('native_selection_move_to_new_layer', {
+      docId: docId ?? null,
+      srcLayerId: srcLayerId ?? null,
+      newLayerId,
+    })
+  );
 }
 
 export async function nativeSelectionLiftFloating(
@@ -4633,6 +4654,79 @@ export async function whenNativeVectorRasterIdle(): Promise<void> {
   }
 }
 
+/**
+ * Layers Rust makes itself. A layer list that was sent before the app had such a layer leaves it
+ * out, and Rust would delete it. `seenAt` is when the app took it over.
+ */
+interface EngineLayer {
+  layerId: string;
+  doc: NativeDocumentMetaSnapshot | null;
+  seenAt: number;
+}
+const engineLayers = new Set<EngineLayer>();
+let engineLayerClock = 0;
+
+/** Runs a command that makes a layer in Rust. Layer lists, undo and redo wait for it. */
+function makeLayerInEngine(
+  layerId: string,
+  make: () => Promise<NativeDocumentMetaSnapshot | null>
+): Promise<NativeDocumentMetaSnapshot | null> {
+  const made: EngineLayer = { layerId, doc: null, seenAt: Infinity };
+  return inVectorRasterOrder(async () => {
+    made.doc = await make();
+    if (made.doc) engineLayers.add(made);
+    return made.doc;
+  }, true);
+}
+
+/** Has to be called once the app has added a layer that Rust made to its own list. */
+export function markEngineLayerSeen(layerId: string): void {
+  engineLayerClock += 1;
+  for (const made of engineLayers) {
+    if (made.layerId !== layerId) continue;
+    made.seenAt = engineLayerClock;
+    // Everything sent before is in line by now
+    void vectorRasterChain.then(() => engineLayers.delete(made));
+  }
+}
+
+/**
+ * Sends a command about the order of the layers in line. `send` gets the layers that Rust has made
+ * and that the app did not know at the time of the call.
+ */
+function sendLayerOrder(
+  docId: string,
+  send: (unknown: EngineLayer[]) => Promise<NativeDocumentMetaSnapshot | null>
+): Promise<NativeDocumentMetaSnapshot | null> {
+  const sentAt = engineLayerClock;
+  return inVectorRasterOrder(async () => {
+    const unknown = [...engineLayers].filter((made) => made.doc?.id === docId && made.seenAt > sentAt);
+    const doc = await send(unknown);
+    // The next command counts from the new order
+    for (const made of unknown) if (doc && made.doc) made.doc = doc;
+    return doc;
+  });
+}
+
+const snapshotLayers = (made: EngineLayer) => (made.doc?.layers ?? []).map(fromNativeLayerNodeMeta);
+
+/** The ids of an order together with those of `unknown`. Rust puts layers without a place at the bottom. */
+function withUnknownIds(
+  unknown: EngineLayer[],
+  orderedIds: string[],
+  parentOverrides?: Record<string, string | null>
+): string[] {
+  return unknown.reduce((ids, made) => {
+    const snapshot = snapshotLayers(made);
+    const parents = new Map(snapshot.map((l) => [l.id, l.parentId]));
+    const layers = ids.map((id) => {
+      const moved = parentOverrides?.[id];
+      return { id, parentId: (moved === undefined ? parents.get(id) : moved) ?? null } as LayerItem;
+    });
+    return insertLayerFromSnapshot(layers, snapshot, made.layerId).map((l) => l.id);
+  }, orderedIds);
+}
+
 /** Stroke lists as Rust has them, for layers whose last drawing failed. */
 const strokesBeforeFailure = new Map<string, VectorStroke[]>();
 const strokeListKey = (docId: string | null | undefined, layerId: string) => `${docId}/${layerId}`;
@@ -4644,6 +4738,10 @@ function invokeHistoryStep(
 ): Promise<NativeHistoryMutationResult> {
   return inVectorRasterOrder(async () => {
     const result = await invokeNative<NativeHistoryMutationResult>(cmd, args);
+    for (const made of engineLayers) {
+      const isUndone = result?.layersChanged && !result.doc.layers.some((l) => l.id === made.layerId);
+      if (made.doc?.id === args.docId && isUndone) engineLayers.delete(made);
+    }
     for (const { layerId, change } of result?.strokeChanges ?? []) {
       const key = strokeListKey(args.docId, layerId);
       const list = strokesBeforeFailure.get(key);
@@ -4793,12 +4891,48 @@ export function nativeCollabRemotePeerDispose(peerId: string): Promise<void> {
   return invokeFireAndForget('native_collab_remote_peer_dispose', { peerId });
 }
 
+/** `versioned`: every packet starts with `[token u32][base u32]`, for `CODE_TILE_VERSIONED`. */
+export type EncodedTilePackets = Uint8Array[] & { versioned?: boolean };
+
+export type CollabShadowOp =
+  | 'host'
+  | 'stash'
+  | 'join'
+  | 'resume'
+  | 'reset'
+  | 'clear'
+  | 'end';
+
+/** Tiles of one layer that hold local work the room does not have yet. */
+export interface CollabDirtyLayer {
+  layerId: string;
+  coords: [number, number][];
+  /** The layer mask must be sent too. */
+  mask?: boolean;
+}
+
+/** Life cycle of the engine's record of what the room holds (see `native_collab_shadow`). */
+export async function nativeCollabShadow(
+  op: CollabShadowOp,
+  args: { layerId?: string; version?: number } = {}
+): Promise<CollabDirtyLayer[]> {
+  if (!isTauriDesktopRuntime()) return [];
+  const dirty = await invokeNative<CollabDirtyLayer[]>('native_collab_shadow', {
+    op,
+    docId: null,
+    layerId: args.layerId ?? null,
+    version: args.version ?? null,
+  });
+  return Array.isArray(dirty) ? dirty : [];
+}
+
 export async function nativeCollabEncodeTiles(
   layerId: string,
   coords?: { tx: number; ty: number }[] | null,
   docId?: string | null,
-  captureId?: number | null
-): Promise<Uint8Array[]> {
+  captureId?: number | null,
+  tracked: boolean = false
+): Promise<EncodedTilePackets> {
   if (!isTauriDesktopRuntime()) return [];
   const invoke = await getTauriInvoke();
   const raw = await invoke<ArrayBuffer>('native_collab_encode_tiles', {
@@ -4806,12 +4940,15 @@ export async function nativeCollabEncodeTiles(
     layerId,
     coords: coords ?? null,
     captureId: captureId ?? null,
+    tracked,
   });
   const bytes = new Uint8Array(raw);
   if (bytes.byteLength < 4) return [];
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const count = view.getUint32(0, true);
-  const packets: Uint8Array[] = [];
+  const head = view.getUint32(0, true);
+  const count = head & 0x7fffffff;
+  const packets: EncodedTilePackets = [];
+  if (head >>> 31) packets.versioned = true;
   let offset = 4;
   for (let i = 0; i < count && offset + 4 <= bytes.byteLength; i++) {
     const len = view.getUint32(offset, true);
@@ -4845,26 +4982,27 @@ export async function nativeCollabApplyTileDelta(
 
 /**
  * Applies an ordered batch of remote `CODE_TILE_DELTA` tile packets in a single native call
- * (one document write lock, one re-sync, strict arrival order). Resolves to the applied count.
+ * (one document write lock, one re-sync, strict arrival order). Resolves to the tiles that now
+ * also hold local work the room lacks and must be sent back.
  *
  * `disposeStrokes` (`[peerId, strokeId]`): live drafts of finished strokes whose tiles are in
  * (or precede) this batch. They are dropped in the same engine step that shows the new tiles —
  * no flash, no double-darkening. May be sent with an empty batch (cancelled stroke).
  */
 export async function nativeCollabApplyTileDeltas(
-  entries: ReadonlyArray<{ layerId: string; packet: Uint8Array }>,
+  entries: ReadonlyArray<NativeTileBatchEntry>,
   bumpEpoch: boolean = true,
   docId?: string | null,
   disposeStrokes?: ReadonlyArray<readonly [string, string]> | null
-): Promise<number> {
+): Promise<CollabDirtyLayer[]> {
   const hasDisposals = !!disposeStrokes && disposeStrokes.length > 0;
-  if (!isTauriDesktopRuntime() || (entries.length === 0 && !hasDisposals)) return 0;
+  if (!isTauriDesktopRuntime() || (entries.length === 0 && !hasDisposals)) return [];
   const encoded: Uint8Array[] = new Array(entries.length);
   let total = 4;
   for (let i = 0; i < entries.length; i++) {
     const idBytes = bridgeTextEncoder.encode(entries[i].layerId);
     encoded[i] = idBytes;
-    total += 2 + idBytes.byteLength + 4 + entries[i].packet.byteLength;
+    total += 5 + 2 + idBytes.byteLength + 4 + entries[i].packet.byteLength;
   }
   const body = new Uint8Array(total);
   const view = new DataView(body.buffer);
@@ -4873,6 +5011,9 @@ export async function nativeCollabApplyTileDeltas(
   for (let i = 0; i < entries.length; i++) {
     const idBytes = encoded[i];
     const pkt = entries[i].packet;
+    view.setUint8(off, entries[i].verdict ? 1 : entries[i].mask ? 2 : 0);
+    view.setUint32(off + 1, entries[i].seq ?? 0, true);
+    off += 5;
     view.setUint16(off, idBytes.byteLength, true);
     off += 2;
     body.set(idBytes, off);
@@ -4888,23 +5029,43 @@ export async function nativeCollabApplyTileDeltas(
   if (hasDisposals) {
     headers['x-dispose-strokes'] = encodeURIComponent(JSON.stringify(disposeStrokes));
   }
-  const applied = await invoke<number>('native_collab_apply_tile_deltas', body, { headers });
-  return typeof applied === 'number' ? applied : 0;
+  const result = await invoke<{ applied: number; resend?: CollabDirtyLayer[] } | null>(
+    'native_collab_apply_tile_deltas',
+    body,
+    { headers }
+  );
+  return result?.resend ?? [];
+}
+
+/** A tile that became room version `seq`, or (`verdict`) the room's answer to an own tile. */
+export interface NativeTileBatchEntry {
+  layerId: string;
+  packet: Uint8Array;
+  seq?: number;
+  verdict?: boolean;
+  /** `packet` is a layer mask: `[full u8][solid u8][x, y, width, height u32]` + pixels. */
+  mask?: boolean;
 }
 
 const bridgeTextEncoder = new TextEncoder();
 
+/** `versionPrefix` (`[token u32][base u32]`) is there when the room checks versions. */
 export async function nativeCollabEncodeMask(
   layerId: string,
-  docId?: string | null
-): Promise<Uint8Array | null> {
+  docId?: string | null,
+  tracked: boolean = false
+): Promise<{ packet: Uint8Array; versionPrefix?: Uint8Array } | null> {
   if (!isTauriDesktopRuntime()) return null;
   const invoke = await getTauriInvoke();
   const raw = await invoke<ArrayBuffer>('native_collab_encode_mask', {
     docId: docId ?? null,
     layerId,
+    tracked,
   });
-  return new Uint8Array(raw);
+  const bytes = new Uint8Array(raw);
+  return bytes[0] === 0x81
+    ? { packet: bytes.subarray(9), versionPrefix: bytes.subarray(1, 9) }
+    : { packet: bytes };
 }
 
 export async function nativeCollabApplyMask(
@@ -5068,9 +5229,9 @@ export async function importNativeImageLayer(params: {
   if (params.docId) headers['x-doc-id'] = encodeURIComponent(params.docId);
   if (params.offsetX !== undefined) headers['x-offset-x'] = String(Math.round(params.offsetX));
   if (params.offsetY !== undefined) headers['x-offset-y'] = String(Math.round(params.offsetY));
-  return invoke<NativeDocumentMetaSnapshot>('native_engine_import_image_layer', payload, {
-    headers,
-  });
+  return makeLayerInEngine(params.layerId, () =>
+    invoke<NativeDocumentMetaSnapshot>('native_engine_import_image_layer', payload, { headers })
+  );
 }
 
 export async function readNativeLayerBoundsRgba(

@@ -1,9 +1,17 @@
 import { useCallback } from 'react';
 import type { CanvasDimensions, LayerItem } from '../../types/editor';
-import { useDocumentStore } from '../../stores';
-import { nativeRasterizeVectorLayer, syncNativeLayers } from '../../utils/nativeEngineBridge';
-import { syncVectorObjectLayerToGrid } from '../../utils/vectorLayerRenderer';
+import { documentStoreActions, useDocumentStore } from '../../stores';
+import { insertLayerFromSnapshot } from '../../utils/layerSnapshot';
+import {
+  fromNativeLayerNodeMeta,
+  markEngineLayerSeen,
+  nativeRasterizeVectorLayer,
+  requestNativeThumbnails,
+  syncNativeLayers,
+  type NativeDocumentMetaSnapshot,
+} from '../../utils/nativeEngineBridge';
 import { toNativeVectorStrokes } from '../drawing/useVectorDrawing';
+import { drawText } from './drawText';
 import type { LayerManagerContext } from './types';
 
 export interface LiveDocument {
@@ -21,6 +29,8 @@ export function useLiveLayers({
   activeLayerIdRef,
   dimensionsRef,
   layersRef,
+  setActiveLayerId,
+  setLayers,
 }: LayerManagerContext) {
   /** Also finds a document in a tab that is no longer the active one, but not a closed one. */
   const liveDocument = useCallback(
@@ -51,7 +61,7 @@ export function useLiveLayers({
       if (!live || !layer) return;
       try {
         if (layer.type === 'text' && layer.textData) {
-          await syncVectorObjectLayerToGrid(layer, live.dimensions, docId);
+          await drawText({ layersRef, dimensionsRef, activeSessionIdRef }, layer, live.dimensions, docId);
         } else if (layer.type === 'vector') {
           const paths = toNativeVectorStrokes(layer.vectorStrokes ?? []);
           await nativeRasterizeVectorLayer(layerId, paths, false, docId);
@@ -60,8 +70,35 @@ export function useLiveLayers({
         console.warn(`[Layers] Drawing "${layer.name}" failed:`, err);
       }
     },
-    [liveDocument]
+    [activeSessionIdRef, dimensionsRef, layersRef, liveDocument]
   );
 
-  return { liveDocument, syncLiveLayers, drawLiveLayer };
+  /**
+   * Takes over a layer that the engine has made, and makes it the active one. The other layers of
+   * the snapshot may be older than those of the app. Undefined if the document is closed.
+   */
+  const adoptEngineLayer = useCallback(
+    (doc: NativeDocumentMetaSnapshot, layerId: string): LayerItem | undefined => {
+      markEngineLayerSeen(layerId);
+      const live = liveDocument(doc.id);
+      if (!live) return undefined;
+      const snapshot = doc.layers.map(fromNativeLayerNodeMeta);
+      const layers = insertLayerFromSnapshot(live.layers, snapshot, layerId);
+      if (doc.id === activeSessionIdRef.current) {
+        layersRef.current = layers;
+        setLayers(layers);
+        setActiveLayerId(layerId);
+      } else {
+        documentStoreActions.setDocuments((tabs) =>
+          tabs.map((d) => (d.id === doc.id ? { ...d, layers, activeLayerId: layerId } : d))
+        );
+        documentStoreActions.markDocumentDirty(doc.id, true);
+      }
+      void requestNativeThumbnails(doc.id, [layerId]);
+      return layers.find((l) => l.id === layerId);
+    },
+    [activeSessionIdRef, layersRef, liveDocument, setActiveLayerId, setLayers]
+  );
+
+  return { liveDocument, syncLiveLayers, drawLiveLayer, adoptEngineLayer };
 }

@@ -455,6 +455,18 @@ export function useAppMenuSections(params: UseAppMenuSectionsParams): MenuSectio
             onClick: handleExportImage,
           },
           {
+            id: 'file-export-pages',
+            label: t('Export Pages...'),
+            disabled: !hasProject,
+            onClick: () => uiStoreActions.setExportPagesModalOpen(true),
+          },
+          {
+            id: 'file-page-numbers',
+            label: t('Page Numbers...'),
+            disabled: !hasProject,
+            onClick: () => uiStoreActions.setPageNumbersModalOpen(true),
+          },
+          {
             id: 'file-timelapse-submenu',
             label: t('Time-lapse'),
             disabled: !hasOpenDocument,

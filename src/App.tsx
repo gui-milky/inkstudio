@@ -1,3 +1,4 @@
+import { whenStageReady } from './utils/stage3D';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimationTimeline,
@@ -77,6 +78,7 @@ import {
   isLayerEffectivelyLocked,
   useLayerManager,
 } from './hooks/useLayerManager';
+import { useTextLayerFonts } from './hooks/usePrivateFonts';
 import { useToneTextureAutoRegistration } from './services/toneTextureLibrary';
 import {
   computeMoveLayerStep,
@@ -94,7 +96,6 @@ import {
   hydrateStartupActiveBrush,
   scene3DBridge,
   selectHasOpenDocument,
-  toolStoreActions,
   uiStoreActions,
   use3DStore,
   useDocumentStore,
@@ -242,6 +243,7 @@ export function App() {
     pushHistoryStepRef,
   });
   useToneTextureAutoRegistration(layerMgr.layers);
+  useTextLayerFonts(layerMgr.layers);
 
   const activeDoc = documents.find((d) => d.id === activeDocumentId);
   const activeAnimationTimeline =
@@ -265,9 +267,10 @@ export function App() {
         if (markDirty) {
           documentStoreActions.setDocuments((docs) =>
             docs.map((d) =>
-              d.id === docId ? { ...d, animation: timeline, isDirty: true } : d
+              d.id === docId ? { ...d, animation: timeline } : d
             )
           );
+          documentStoreActions.markDocumentDirty(docId, true);
         }
         // Mirror structural timeline changes into the native Rust Document so saves,
         // checkpoints, and snapshots always hold the up-to-date frame->cel mapping
@@ -858,17 +861,6 @@ export function App() {
     []
   );
 
-  const handleSyncNativeLayersFromSelection = useCallback(
-    (nextLayers: LayerItem[], nextActiveLayerId?: string) => {
-      layerMgr.layersRef.current = nextLayers;
-      layerMgr.setLayers(nextLayers);
-      if (nextActiveLayerId) {
-        layerMgr.setActiveLayerId(nextActiveLayerId);
-      }
-    },
-    [layerMgr.layersRef, layerMgr.setLayers, layerMgr.setActiveLayerId]
-  );
-
   // The text tool is set up further down
   const finishOpenTextRef = useRef<() => LayerItem | undefined>(() => undefined);
   const finishOpenText = useCallback(() => finishOpenTextRef.current(), []);
@@ -885,7 +877,7 @@ export function App() {
     finishOpenText,
     updateLayerThumbnail: layerMgr.updateLayerThumbnail,
     pushHistoryStep: stablePushHistoryStep,
-    onSyncNativeLayers: handleSyncNativeLayersFromSelection,
+    onLayerMade: layerMgr.adoptEngineLayer,
     onSelectionClipboardUpdated: layerMgr.markSelectionCopied,
     showToast,
   });
@@ -2972,12 +2964,7 @@ export function App() {
 
   const handleImportDropped3DModelFile = useCallback(
     (file: File) => {
-      toolStoreActions.selectTool('3d');
-      if (useUiStore.getState().is3DLayerOpen && scene3DBridge.loadFile) {
-        scene3DBridge.loadFile(file);
-      } else {
-        uiStoreActions.set3DLayerOpen(true, file);
-      }
+      whenStageReady(() => scene3DBridge.loadFile?.(file));
       showToast(t('Imported 3D model "{name}"', { name: file.name }));
     },
     [showToast]

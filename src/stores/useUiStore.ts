@@ -166,6 +166,8 @@ export interface UiStoreState {
   // Modals & Live Drawers
   isNewCanvasModalOpen: boolean;
   isNewProjectModalOpen: boolean;
+  isExportPagesModalOpen: boolean;
+  isPageNumbersModalOpen: boolean;
   isProjectSettingsModalOpen: boolean;
   isCanvasTextureModalOpen: boolean;
   isClipStudioImportOpen: boolean;
@@ -178,6 +180,7 @@ export interface UiStoreState {
   isSearchCommandsOpen: boolean;
   isAppearanceStudioOpen: boolean;
   isAboutModalOpen: boolean;
+  isFontsModalOpen: boolean;
   isToneModalOpen: boolean;
   /** View > Show Tone Area */
   toneArea: ToneAreaDisplay;
@@ -246,6 +249,8 @@ const createInitialUiState = (): UiStoreState => {
 
     isNewCanvasModalOpen: false,
     isNewProjectModalOpen: false,
+    isExportPagesModalOpen: false,
+    isPageNumbersModalOpen: false,
     isProjectSettingsModalOpen: false,
     isCanvasTextureModalOpen: false,
     isClipStudioImportOpen: false,
@@ -258,6 +263,7 @@ const createInitialUiState = (): UiStoreState => {
     isSearchCommandsOpen: false,
     isAppearanceStudioOpen: false,
     isAboutModalOpen: false,
+    isFontsModalOpen: false,
     isToneModalOpen: false,
     toneArea: 'off',
     isTimelapseExportModalOpen: false,
@@ -532,6 +538,14 @@ export const uiStoreActions = {
     useUiStore.setState({ isNewProjectModalOpen: open });
   },
 
+  setExportPagesModalOpen(open: boolean): void {
+    useUiStore.setState({ isExportPagesModalOpen: open });
+  },
+
+  setPageNumbersModalOpen(open: boolean): void {
+    useUiStore.setState({ isPageNumbersModalOpen: open });
+  },
+
   setProjectSettingsModalOpen(open: boolean): void {
     useUiStore.setState({ isProjectSettingsModalOpen: open });
   },
@@ -620,6 +634,10 @@ export const uiStoreActions = {
 
   setAboutModalOpen(open: boolean): void {
     useUiStore.setState({ isAboutModalOpen: open });
+  },
+
+  setFontsModalOpen(open: boolean): void {
+    useUiStore.setState({ isFontsModalOpen: open });
   },
 
   setToneArea(toneArea: ToneAreaDisplay): void {
@@ -820,6 +838,8 @@ export function selectIsAnyModalOpen(
   return (
     state.isNewCanvasModalOpen ||
     state.isNewProjectModalOpen ||
+    state.isExportPagesModalOpen ||
+    state.isPageNumbersModalOpen ||
     state.isProjectSettingsModalOpen ||
     state.isCanvasTextureModalOpen ||
     state.isClipStudioImportOpen ||
@@ -827,6 +847,7 @@ export function selectIsAnyModalOpen(
     state.isSettingsModalOpen ||
     state.isSearchCommandsOpen ||
     state.isAboutModalOpen ||
+    state.isFontsModalOpen ||
     state.isToneModalOpen ||
     state.isTimelapseExportModalOpen ||
     state.isRecoveryModalOpen ||
