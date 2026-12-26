@@ -192,7 +192,7 @@ impl RetouchSession {
         let layer = doc
             .layer(&layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
-        if !layer.meta.layer_type.has_tiles() || layer.meta.locked {
+        if !layer.meta.layer_type.has_tiles() || doc.is_layer_effectively_locked(&layer_id) {
             return Err("Active layer is locked or non-raster".to_string());
         }
 

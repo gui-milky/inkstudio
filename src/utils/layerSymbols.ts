@@ -4,6 +4,7 @@ import {
   displayLayerName,
   getFolderDescendantIds,
   isBackgroundLayerId,
+  isLayerEffectivelyLocked,
 } from '../hooks/layerManager/layerTreeOps';
 import {
   isFolderLikeLayer,
@@ -142,7 +143,7 @@ function getLayerToDrawOn(
 ): string {
   if (!isFolderLikeLayer(baseLayer)) return baseLayer.id;
   const inside = layers.find((layer) => {
-    if (layer.type !== 'raster' || !layer.visible || layer.locked) return false;
+    if (layer.type !== 'raster' || !layer.visible || isLayerEffectivelyLocked(layers, layer.id)) return false;
     const path = getPath(layers, layer.id);
     const outer = path.indexOf(baseLayer.id);
     // Drawings of a symbol inside have frames of their own

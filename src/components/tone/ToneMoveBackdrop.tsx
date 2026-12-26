@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { CameraTransformState, CanvasNavigationHandle } from '../../hooks/useCanvasNavigation';
 import type { CanvasDimensions, LayerItem } from '../../types/editor';
+import { isLayerEffectivelyLocked } from '../../hooks/layerManager/layerTreeOps';
 import { stopToneMove, useToneMoveStore } from '../../stores/useToneMoveStore';
 import { screenToCanvas } from '../../utils/canvasUtils';
 import { isNavigationPointerDown } from '../CanvasResizeOverlay';
@@ -30,7 +31,9 @@ export const ToneMoveBackdrop: React.FC<ToneMoveBackdropProps> = ({
 }) => {
   const movedId = useToneMoveStore((s) => s.layerId);
   const layer = layers.find((l) => l.id === movedId);
-  const isMoving = Boolean(layer?.toneEnabled && !layer.locked && movedId === activeLayerId);
+  const isMoving = Boolean(
+    layer?.toneEnabled && !isLayerEffectivelyLocked(layers, layer.id) && movedId === activeLayerId
+  );
   const cancelDragRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {

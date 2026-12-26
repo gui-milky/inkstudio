@@ -1,3 +1,4 @@
+import { isLayerEffectivelyLocked } from '../hooks/layerManager/layerTreeOps';
 import { LayerColorLabel, LayerItem, isFolderLikeLayer } from '../types/editor';
 
 export interface LayerColorLabelPreset {
@@ -245,7 +246,12 @@ export function filterLayerTree(
   const ancestorOnlyIds = new Set<string>();
 
   for (const layer of layers) {
-    if (matchesLayerFilter(layer, criteria)) {
+    const matched =
+      criteria.kind === 'locked'
+        ? matchesLayerFilter(layer, { ...criteria, kind: 'all' }) &&
+          Boolean(layer.locked || layer.alphaLocked || isLayerEffectivelyLocked(layers, layer.id))
+        : matchesLayerFilter(layer, criteria);
+    if (matched) {
       directMatchIds.add(layer.id);
       visibleLayerIds.add(layer.id);
     }

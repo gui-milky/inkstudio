@@ -4,7 +4,12 @@ import { useDocumentStore, useToolStore, useUiStore, useWorkspaceStore, uiStoreA
 import { resolveSelectionCombineMode } from '../utils/toolParams';
 import { isActiveLayerHiddenOnEmptyFrame } from '../utils/animationEngine';
 import { isInSymbol } from '../utils/layerSymbols';
-import { usesFillBrush } from '../types/editor';
+import {
+  getEffectiveLockReason,
+  getLockToastMessage,
+  isLayerEffectivelyLocked,
+} from '../hooks/layerManager/layerTreeOps';
+import { resolveLiquifyTarget, usesFillBrush } from '../types/editor';
 import { FloatingBrushPill } from './FloatingBrushPill';
 import { CanvasResizeMarqueeBackdrop } from './CanvasResizeOverlay';
 import { CameraFrameBackdrop } from './CameraFrameOverlay';
@@ -300,6 +305,11 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     nativeCanvasActive: nativeActive,
     nativeStrokeOwned,
     onNativeStrokeStart: () => {
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        uiStoreActions.showToast(getLockToastMessage(lockReason));
+        return;
+      }
       if (!animationTimeline) return;
       if (animationTimeline.symbols?.some((s) => s.layerId === activeLayerId)) {
         uiStoreActions.showToast(t('Choose or add a drawing of the symbol to draw here'));
@@ -313,9 +323,12 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
         );
       }
     },
+    layers,
     activeLayer,
     isMaskMode,
   });
+
+  const activeLayerEffectivelyLocked = isLayerEffectivelyLocked(layers, activeLayer?.id);
 
   const cursorStyleBase = {
     isResizingBrush,
@@ -329,6 +342,8 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
     tool: effectiveTool,
     fillMethod: fillSettings?.method,
     selectionCombineMode,
+    activeLayerLocked: activeLayerEffectivelyLocked,
+    liquifyTarget: liquifySettings ? resolveLiquifyTarget(liquifySettings) : undefined,
   };
 
   // Viewport bounds for positioning floating preview

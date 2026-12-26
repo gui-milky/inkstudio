@@ -2079,7 +2079,7 @@ impl EngineThreadState {
                     None => true,
                     Some((id, layer)) => {
                         hidden_by_cel_override
-                            || layer.meta.locked
+                            || doc.is_layer_effectively_locked(id)
                             || !layer.meta.layer_type.has_tiles()
                             || crate::document::Document::is_background_layer_id(id)
                     }
@@ -2146,7 +2146,7 @@ impl EngineThreadState {
                 let poses = &self.display_config.layer_poses;
                 if !is_selection_stroke
                     && ((!is_mask_stroke && !layer.meta.layer_type.has_tiles())
-                        || layer.meta.locked
+                        || doc.is_layer_effectively_locked(&layer_id)
                         || hidden_by_cel_override
                         || !doc.is_layer_effectively_visible(&layer_id)
                         || LayerPlacements::is_moved(&doc.layers, poses, &layer_id))
@@ -3328,8 +3328,8 @@ impl EngineThreadState {
                 self.renderer.clear_live_stroke();
                 return;
             };
-            let is_editable =
-                (active.is_mask_stroke || layer.meta.layer_type.has_tiles()) && !layer.meta.locked;
+            let is_editable = (active.is_mask_stroke || layer.meta.layer_type.has_tiles())
+                && !doc.is_layer_effectively_locked(&active.layer_id);
             if !is_editable {
                 self.renderer.clear_live_stroke();
                 self.dirty = true;

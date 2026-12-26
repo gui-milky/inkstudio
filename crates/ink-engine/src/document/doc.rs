@@ -548,6 +548,28 @@ impl Document {
         layer_meta
     }
 
+    /// Returns true if any strict ancestor folder of `layer_id` is locked.
+    pub fn has_locked_ancestor(&self, layer_id: &str) -> bool {
+        let mut cur_id = self
+            .layer(layer_id)
+            .and_then(|l| l.meta.parent_id.as_deref());
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                return true;
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+        false
+    }
+
     /// Returns true if the layer itself or any ancestor folder is locked.
     pub fn is_layer_effectively_locked(&self, layer_id: &str) -> bool {
         let mut cur_id: Option<&str> = Some(layer_id);
@@ -566,6 +588,89 @@ impl Document {
             depth += 1;
         }
         false
+    }
+
+    /// If `layer_id` has any locked strict ancestor folder, returns `(parent_id, insert_idx)`
+    /// placing a new item directly above the topmost locked ancestor folder.
+    pub fn resolve_unlocked_ancestor_escape(
+        &self,
+        layer_id: &str,
+    ) -> Option<(Option<LayerId>, usize)> {
+        let mut cur_id = self
+            .layer(layer_id)
+            .and_then(|l| l.meta.parent_id.as_deref());
+        let mut topmost_locked: Option<&str> = None;
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                topmost_locked = Some(id);
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+        let top_id = topmost_locked?;
+        let top_idx = self.layer_index(top_id)?;
+        let parent_id = self.layers[top_idx].meta.parent_id.clone();
+        Some((parent_id, top_idx))
+    }
+
+    /// Resolves `(parent_id, insert_idx)` for inserting or pasting a new layer relative to
+    /// `anchor_id`, escaping directly above the topmost locked ancestor folder so the new layer
+    /// is immediately editable and never trapped inside a locked group.
+    pub fn resolve_unlocked_insertion_target(
+        &self,
+        anchor_id: Option<&str>,
+    ) -> (Option<LayerId>, usize) {
+        let Some(aid) = anchor_id else {
+            return (None, 0);
+        };
+        let Some(anchor_idx) = self.layer_index(aid) else {
+            return (None, 0);
+        };
+        let anchor = &self.layers[anchor_idx];
+        let anchor_is_folder = matches!(
+            anchor.meta.layer_type,
+            LayerType::Folder | LayerType::FrameFolder
+        );
+
+        let mut topmost_locked: Option<&str> = if anchor_is_folder && anchor.meta.locked {
+            Some(aid)
+        } else {
+            None
+        };
+        let mut cur_id = anchor.meta.parent_id.as_deref();
+        let mut depth = 0usize;
+        while let Some(id) = cur_id {
+            if depth >= 64 {
+                break;
+            }
+            let Some(node) = self.layer(id) else {
+                break;
+            };
+            if node.meta.locked {
+                topmost_locked = Some(id);
+            }
+            cur_id = node.meta.parent_id.as_deref();
+            depth += 1;
+        }
+
+        if let Some(top_id) = topmost_locked {
+            if let Some(top_idx) = self.layer_index(top_id) {
+                return (self.layers[top_idx].meta.parent_id.clone(), top_idx);
+            }
+        }
+
+        if anchor_is_folder {
+            (Some(anchor.meta.id.clone()), anchor_idx + 1)
+        } else {
+            (anchor.meta.parent_id.clone(), anchor_idx)
+        }
     }
 
     /// Returns true if the layer cannot be deleted because it, any ancestor folder,
@@ -655,11 +760,18 @@ impl Document {
 
         let new_id = new_layer_id.into();
         let new_name = format!("{} Copy", self.layers[idx].meta.name);
-        let cloned = self.layers[idx].clone_cow(new_id.clone(), new_name);
+        let escape = self.resolve_unlocked_ancestor_escape(src_layer_id);
+        let mut cloned = self.layers[idx].clone_cow(new_id.clone(), new_name);
+        let insert_idx = if let Some((escaped_parent, top_idx)) = escape {
+            cloned.meta.parent_id = escaped_parent;
+            top_idx
+        } else {
+            idx
+        };
         let after_grid = (new_id.clone(), cloned.grid.clone_cow());
         let cloned_meta = cloned.meta.clone();
 
-        self.layers.insert(idx, cloned);
+        self.layers.insert(insert_idx, cloned);
         self.active_layer_id = Some(new_id.clone());
         self.dirty_for_render = true;
 
@@ -690,6 +802,51 @@ impl Document {
         let before_layers: Vec<LayerNodeMeta> =
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
+
+        let edits_protected_fields = patch.name.is_some()
+            || patch.opacity.is_some()
+            || patch.blend_mode.is_some()
+            || patch.alpha_locked.is_some()
+            || patch.clipped.is_some()
+            || patch.is_reference.is_some()
+            || patch.color_label.is_some()
+            || patch.is_tone_layer.is_some()
+            || patch.tone_enabled.is_some()
+            || patch.tone_frequency.is_some()
+            || patch.tone_angle.is_some()
+            || patch.tone_dot_shape.is_some()
+            || patch.tone_density.is_some()
+            || patch.tone_density_type.is_some()
+            || patch.tone_noise_size.is_some()
+            || patch.tone_noise_factor.is_some()
+            || patch.tone_offset_x.is_some()
+            || patch.tone_offset_y.is_some()
+            || patch.tone_texture_id.is_some()
+            || patch.tone_texture_scale.is_some()
+            || patch.tone_texture_mix.is_some()
+            || patch.tone_texture_invert.is_some()
+            || patch.tone_reflect_opacity.is_some()
+            || patch.tone_posterize.is_some()
+            || patch.tone_white.is_some()
+            || patch.layer_color_enabled.is_some()
+            || patch.layer_color.is_some()
+            || patch.layer_sub_color.is_some()
+            || patch.mono_threshold.is_some()
+            || patch.mono_express_black.is_some()
+            || patch.mono_express_white.is_some()
+            || patch.mask_enabled.is_some()
+            || patch.mask_linked.is_some()
+            || patch.adjustment_data.is_some()
+            || patch.styles.is_some()
+            || patch.comic_frames.is_some()
+            || patch.text_data.is_some()
+            || patch.vector_strokes.is_some()
+            || patch.impasto_light.is_some()
+            || patch.expression_color.is_some();
+
+        if edits_protected_fields && self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
 
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
@@ -1067,13 +1224,15 @@ impl Document {
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
 
+        let bg_blocked = (!is_bg && self.is_layer_effectively_locked(layer_id))
+            || (is_bg && self.has_locked_ancestor(layer_id));
+        if bg_blocked {
+            return Err("Target layer is locked".to_string());
+        }
         let (before_grid, after_grid) = {
             let Some(node) = self.layer_mut(layer_id) else {
                 return Err(format!("Layer not found: {layer_id}"));
             };
-            if !is_bg && node.meta.locked {
-                return Err("Target layer is locked".to_string());
-            }
             if !node.meta.layer_type.has_tiles() {
                 return Err("Target layer does not support solid fill".to_string());
             }
@@ -1168,6 +1327,9 @@ impl Document {
             self.layers.iter().map(|l| l.meta.clone()).collect();
         let before_active = self.active_layer_id.clone();
 
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let Some(node) = self.layer_mut(layer_id) else {
             return Err(format!("Layer not found: {layer_id}"));
         };
@@ -1332,14 +1494,15 @@ impl Document {
         };
         let src_type = self.layers[src_idx].meta.layer_type;
         if (!matches!(src_type, LayerType::Raster | LayerType::Adjustment))
-            || self.layers[src_idx].meta.locked
+            || self.is_layer_effectively_locked(src_layer_id)
         {
             return Err("Source layer cannot be merged down".to_string());
         }
         let dst_idx = ((src_idx + 1)..self.layers.len())
             .find(|&i| self.layers[i].meta.layer_type == LayerType::Raster)
             .ok_or_else(|| "No raster layer below to merge into".to_string())?;
-        if self.layers[dst_idx].meta.locked {
+        let dst_id_check = self.layers[dst_idx].meta.id.clone();
+        if self.is_layer_effectively_locked(&dst_id_check) {
             return Err("Destination layer is locked".to_string());
         }
 
@@ -1558,6 +1721,9 @@ impl Document {
             LayerType::Folder | LayerType::FrameFolder
         ) {
             return Err(format!("Layer {folder_id} is not a folder"));
+        }
+        if self.is_layer_protected_from_delete(folder_id) {
+            return Err("Target folder is locked".to_string());
         }
 
         let before_layers: Vec<LayerNodeMeta> =
@@ -2004,14 +2170,14 @@ impl Document {
         rects: &[(RectI32, &[u8])],
         scratch: Option<&dyn ScratchBackend>,
     ) -> Result<(), String> {
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let node = self
             .layer_mut(layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
         if node.meta.layer_type != LayerType::Text {
             return Err(format!("Not a text layer: {layer_id}"));
-        }
-        if node.meta.locked {
-            return Err("Target layer is locked".to_string());
         }
 
         let mut grid = node.grid.clone_cow();
@@ -2058,6 +2224,9 @@ impl Document {
         layer_id: &str,
         scratch: Option<&dyn ScratchBackend>,
     ) -> Result<(), String> {
+        if self.is_layer_effectively_locked(layer_id) {
+            return Err("Target layer is locked".to_string());
+        }
         let node = self
             .layer_mut(layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;

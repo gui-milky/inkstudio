@@ -18,7 +18,7 @@ import {
   updateNativeLayer,
 } from '../../utils/nativeEngineBridge';
 import { t } from '../../i18n';
-import { createLayerTreeSnapshotDelta } from './layerTreeOps';
+import { createLayerTreeSnapshotDelta, isLayerEffectivelyLocked } from './layerTreeOps';
 import { LayerCanvasRegistryApi, LayerManagerContext } from './types';
 import { useLiveLayers } from './useLiveLayers';
 
@@ -50,12 +50,12 @@ export function useLayerEffects(
     (id: string, activeSelection?: CanvasSelection | null) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
 
       const docId = activeSessionIdRef.current;
       const newEnabled = !target.toneEnabled;
       const shouldFillSelection =
-        newEnabled && Boolean(activeSelection) && target.type === 'raster' && !target.locked;
+        newEnabled && Boolean(activeSelection) && target.type === 'raster';
 
       const isToneLayer = shouldFillSelection ? true : isDedicatedToneLayer(target);
       const updatedLayer: LayerItem = {
@@ -113,7 +113,7 @@ export function useLayerEffects(
       if (clean.toneDensityType) clean.isToneLayer = clean.toneDensityType === 'specified';
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
       const keys = (Object.keys(clean) as (keyof LayerItem)[]).filter((k) => target[k] !== clean[k]);
       if (keys.length === 0) return;
       const next = prev.map((l) => (l.id === id ? { ...l, ...clean } : l));
@@ -141,7 +141,7 @@ export function useLayerEffects(
     (id: string) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
 
       const updatedLayer: LayerItem = {
         ...target,
@@ -163,7 +163,7 @@ export function useLayerEffects(
     (id: string, color: string) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target) || target.layerColor === color) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id) || target.layerColor === color) return;
       const next = prev.map((l) => (l.id === id ? { ...l, layerColor: color } : l));
       layersRef.current = next;
       setLayers(next);
@@ -178,7 +178,7 @@ export function useLayerEffects(
     (id: string, color: string) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target) || target.layerSubColor === color) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id) || target.layerSubColor === color) return;
       const next = prev.map((l) => (l.id === id ? { ...l, layerSubColor: color } : l));
       layersRef.current = next;
       setLayers(next);
@@ -193,7 +193,7 @@ export function useLayerEffects(
     (id: string, mode: ExpressionColor) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target) || target.expressionColor === mode) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id) || target.expressionColor === mode) return;
 
       const updatedLayer: LayerItem = {
         ...target,
@@ -217,7 +217,7 @@ export function useLayerEffects(
       const clamped = Math.max(1, Math.min(255, Math.round(threshold)));
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target) || target.monoThreshold === clamped) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id) || target.monoThreshold === clamped) return;
       const next = prev.map((l) => (l.id === id ? { ...l, monoThreshold: clamped } : l));
       layersRef.current = next;
       setLayers(next);
@@ -232,7 +232,7 @@ export function useLayerEffects(
     (id: string, expressBlack: boolean, expressWhite: boolean) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
       const next = prev.map((l) =>
         l.id === id ? { ...l, monoExpressBlack: expressBlack, monoExpressWhite: expressWhite } : l
       );
@@ -247,8 +247,9 @@ export function useLayerEffects(
 
   const applyExpressionColorOfPreview = useCallback(
     (id: string): { tileDeltas: TileDelta[] } | null => {
-      const target = layersRef.current.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return null;
+      const prev = layersRef.current;
+      const target = prev.find((l) => l.id === id);
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return null;
       const exprMode = target.expressionColor || 'color';
       if (exprMode === 'color') return null;
 
@@ -277,7 +278,7 @@ export function useLayerEffects(
     (id: string): { tileDeltas: TileDelta[]; layerTreeDelta: LayerTreeDelta } | null => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target) || !target.layerColorEnabled) return null;
+      if (!target || isFolderLikeLayer(target) || !target.layerColorEnabled || isLayerEffectivelyLocked(prev, id)) return null;
 
       const docId = activeSessionIdRef.current;
       const next = prev.map((l) => (l.id === id ? { ...l, layerColorEnabled: false } : l));
@@ -334,7 +335,7 @@ export function useLayerEffects(
     ): { tileDeltas: TileDelta[]; layerTreeDelta: LayerTreeDelta } | null => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return null;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return null;
 
       const threshold = options?.threshold ?? target.monoThreshold ?? 128;
       const expressBlack = options?.expressBlack ?? target.monoExpressBlack ?? true;

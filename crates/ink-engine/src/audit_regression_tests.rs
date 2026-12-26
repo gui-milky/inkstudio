@@ -314,17 +314,61 @@ fn test_mask_add_undo_clears_has_mask_and_locked_clear_rejected() {
     child_meta.parent_id = Some(folder.id.clone());
     let child = doc.add_layer(child_meta, None, false, false);
 
-    // Locked folder protects child from delete and clear
+    // Locked folder protects child from delete, clear, and adding masks
     doc.layer_mut(&folder.id).unwrap().meta.locked = true;
     assert!(doc.delete_layer(&folder.id, false).is_err());
     assert!(doc.delete_layer(&child.id, false).is_err());
     assert!(doc.clear_layer(&child.id, false).is_err());
+    assert!(doc.add_layer_mask(&child.id, 255, false).is_err());
+    assert!(doc.add_layer_mask_from_selection(&child.id, false, false, None).is_err());
+    // Directly locked layer also cannot have a mask added
+    doc.layer_mut(&layer_id).unwrap().meta.locked = true;
+    assert!(doc.add_layer_mask(&layer_id, 255, false).is_err());
+    doc.layer_mut(&layer_id).unwrap().meta.locked = false;
+
+    // Property edits blocked on effectively locked child, while visibility/lock/parent_id remain allowed
+    let opacity_patch: LayerPropsPatch = serde_json::from_str(r#"{"opacity": 0.5}"#).unwrap();
+    assert!(doc.update_layer_props(&child.id, opacity_patch, None).is_err());
+    let vis_patch: LayerPropsPatch = serde_json::from_str(r#"{"visible": false}"#).unwrap();
+    assert!(doc.update_layer_props(&child.id, vis_patch, None).is_ok());
+
+    // Duplicate from inside locked folder escapes above topmost locked ancestor and stays unlocked
+    let dup = doc.duplicate_layer(&child.id, "dup-child", false).unwrap();
+    assert_eq!(dup.parent_id, None);
+    assert!(!dup.locked);
+    assert!(!doc.is_layer_effectively_locked(&dup.id));
+    doc.delete_layer(&dup.id, false).unwrap();
+
+    // Reordering: dragging unlocked child OUT of locked folder unlocks it; dragging IN locks it
+    let mut parent_overrides = std::collections::HashMap::new();
+    parent_overrides.insert(child.id.clone(), None);
+    let ids: Vec<String> = doc.layers.iter().map(|l| l.meta.id.clone()).collect();
+    doc.reorder_layers(&ids, Some(&parent_overrides), false).unwrap();
+    assert!(!doc.is_layer_effectively_locked(&child.id));
+    assert!(doc.add_layer_mask(&child.id, 255, false).is_ok());
+    assert!(doc.remove_layer_mask(&child.id, false, false, None).is_ok());
+    // Drag back into locked folder -> effectively locked again
+    parent_overrides.insert(child.id.clone(), Some(folder.id.clone()));
+    doc.reorder_layers(&ids, Some(&parent_overrides), false).unwrap();
+    assert!(doc.is_layer_effectively_locked(&child.id));
+    assert!(doc.add_layer_mask(&child.id, 255, false).is_err());
     doc.layer_mut(&folder.id).unwrap().meta.locked = false;
 
-    // Unlocked folder containing a locked child cannot be deleted
+    // Unlocked folder containing a locked child cannot be deleted or merged
     doc.layer_mut(&child.id).unwrap().meta.locked = true;
     assert!(doc.delete_layer(&folder.id, false).is_err());
+    assert!(doc.merge_folder(&folder.id, "merged-fail", None).is_err());
     assert!(doc.layer(&child.id).is_some());
+
+    // Transform on unlocked folder with mixed children excludes locked child and keeps unlocked sibling
+    let mut sibling_meta = LayerNodeMeta::new_raster("sibling-unlocked", "Sibling");
+    sibling_meta.parent_id = Some(folder.id.clone());
+    let sibling = doc.add_layer(sibling_meta, None, false, false);
+    let transform_targets =
+        crate::tools::transform::resolve_transform_target_ids(&doc, Some(&[folder.id.clone()]))
+            .unwrap();
+    assert_eq!(transform_targets, vec![sibling.id.clone()]);
+    doc.delete_layer(&sibling.id, false).unwrap();
     doc.layer_mut(&child.id).unwrap().meta.locked = false;
 
     // Once unlocked, folder deletion succeeds

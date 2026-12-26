@@ -18,7 +18,12 @@ import {
   syncNativeLayers,
 } from '../../utils/nativeEngineBridge';
 import { documentStoreActions } from '../../stores';
-import { computeMergeFolderLayers, isBackgroundLayerId } from './layerTreeOps';
+import {
+  computeMergeFolderLayers,
+  hasLockedAncestor,
+  isBackgroundLayerId,
+  isLayerEffectivelyLocked,
+} from './layerTreeOps';
 import { LayerCanvasRegistryApi, LayerManagerContext } from './types';
 
 function normalizeBackgroundColorValue(raw: string): string | null {
@@ -75,7 +80,9 @@ export function useLayerDocumentOps(
       const target = currentLayers.find((l) => l.id === layerId);
       if (!target) return;
       const isBg = isBackgroundLayerId(target.id);
-      if (!isBg && target.locked) return;
+      if ((!isBg && isLayerEffectivelyLocked(currentLayers, layerId)) || (isBg && hasLockedAncestor(currentLayers, layerId))) {
+        return;
+      }
 
       const docId = activeSessionIdRef.current;
       const nextLayers = currentLayers.map((l) =>
@@ -135,7 +142,9 @@ export function useLayerDocumentOps(
       if (srcIdx < 0) return null;
 
       const srcLayer = currentLayers[srcIdx];
-      if (!srcLayer || srcLayer.type !== 'raster' || srcLayer.locked) return null;
+      if (!srcLayer || srcLayer.type !== 'raster' || isLayerEffectivelyLocked(currentLayers, srcLayer.id)) {
+        return null;
+      }
 
       let dstIdx = -1;
       for (let i = srcIdx + 1; i < currentLayers.length; i++) {
@@ -146,7 +155,7 @@ export function useLayerDocumentOps(
       }
       if (dstIdx < 0) return null;
       const dstLayer = currentLayers[dstIdx];
-      if (dstLayer.locked) return null;
+      if (isLayerEffectivelyLocked(currentLayers, dstLayer.id)) return null;
 
       const nextLayers = currentLayers.filter((l) => l.id !== srcLayer.id);
       layersRef.current = nextLayers;

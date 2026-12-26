@@ -913,16 +913,21 @@ pub(crate) fn resolve_transform_target_ids(
     };
     for sid in seed_ids {
         if let Some(l) = doc.layer(&sid) {
+            if doc.is_layer_effectively_locked(&sid) {
+                continue;
+            }
             if l.meta.layer_type == crate::document::LayerType::Folder
                 || l.meta.layer_type == crate::document::LayerType::FrameFolder
             {
-                // Collect all editable descendant raster layers
+                // Collect all editable descendant raster layers, excluding locked children & locked subfolders
                 let mut stack = vec![sid.clone()];
                 while let Some(pid) = stack.pop() {
                     for child in &doc.layers {
                         if child.meta.parent_id.as_deref() == Some(pid.as_str()) {
+                            if doc.is_layer_effectively_locked(&child.meta.id) {
+                                continue;
+                            }
                             if child.meta.layer_type.has_tiles()
-                                && !child.meta.locked
                                 && !target_ids.contains(&child.meta.id)
                             {
                                 target_ids.push(child.meta.id.clone());
@@ -935,7 +940,6 @@ pub(crate) fn resolve_transform_target_ids(
                     }
                 }
             } else if l.meta.layer_type.has_tiles()
-                && !l.meta.locked
                 && !target_ids.contains(&l.meta.id)
             {
                 target_ids.push(l.meta.id.clone());

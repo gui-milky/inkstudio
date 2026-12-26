@@ -62,7 +62,7 @@ import { t } from '../../i18n';
 import { meshWarpNeedsGpuMessage } from '../../utils/nativeGpuApi';
 import { PushHistoryStepFn } from './types';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
-import { getEffectiveLockReason } from '../layerManager/layerTreeOps';
+import { getEffectiveLockReason, getLockToastMessage, isLayerEffectivelyLocked } from '../layerManager/layerTreeOps';
 
 /** True when edits go to the layer's mask instead of its pixels. */
 function isEditingLayerMask(layer: LayerItem | null | undefined): boolean {
@@ -510,7 +510,12 @@ export function useSelectionTools({
   }, [activeLayer, activeLayerId, onSelectionClipboardUpdated, showToast]);
 
   const handleCutSelection = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
+    if (!activeLayer || activeLayer.type !== 'raster') {
       showToast(t('Select an unlocked raster layer to cut'));
       return;
     }
@@ -540,7 +545,12 @@ export function useSelectionTools({
 
   const handleMoveSelectionToNewLayer = useCallback(() => {
     if (!selection) return;
-    if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
+    if (!activeLayer || activeLayer.type !== 'raster') {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -601,8 +611,13 @@ export function useSelectionTools({
       showToast(t('Viewers have read-only access'));
       return;
     }
+    const lockReason = getEffectiveLockReason(layers, activeLayerId);
+    if (lockReason) {
+      showToast(getLockToastMessage(lockReason));
+      return;
+    }
     const targetMask = isEditingLayerMask(activeLayer);
-    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask) || activeLayer.locked) {
+    if (!activeLayer || (activeLayer.type !== 'raster' && !targetMask)) {
       showToast(t('Select an unlocked raster layer'));
       return;
     }
@@ -705,8 +720,9 @@ export function useSelectionTools({
         showToast(t('Select a layer to transform'));
         return;
       }
-      if (activeLayer.locked) {
-        showToast(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
         return;
       }
       flushPendingHistoryTasks?.();
@@ -813,8 +829,9 @@ export function useSelectionTools({
         showToast(t('Select a layer to transform'));
         return;
       }
-      if (activeLayer.locked) {
-        showToast(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast(getLockToastMessage(lockReason));
         return;
       }
       flushPendingHistoryTasks?.();
@@ -941,7 +958,7 @@ export function useSelectionTools({
         isPointInSelection(pt.x, pt.y, selection) &&
         tool !== 'select-wand'
       ) {
-        if (!activeLayer || activeLayer.type !== 'raster' || activeLayer.locked) {
+        if (!activeLayer || activeLayer.type !== 'raster' || isLayerEffectivelyLocked(layers, activeLayerId)) {
           return true;
         }
         if (!selection.floating && !guardCollabEdit(activeLayerId)) return true;

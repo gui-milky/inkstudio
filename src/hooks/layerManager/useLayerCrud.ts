@@ -14,6 +14,9 @@ import {
   computeGroupLayers,
   computeMoveLayerStep,
   createLayerTreeSnapshotDelta,
+  isLayerEffectivelyLocked,
+  resolveUnlockedAncestorEscape,
+  resolveUnlockedInsertionTarget,
 } from './layerTreeOps';
 import { LayerManagerContext } from './types';
 import { t } from '../../i18n';
@@ -47,12 +50,21 @@ export function useLayerCrud(ctx: LayerManagerContext) {
       const currentActiveLayer = beforeLayers[currentActiveIdx];
 
       let initialParentId: string | null = null;
+      let insertIndex = 0;
       if (explicitParentId !== undefined) {
         initialParentId = explicitParentId;
-      } else if (currentActiveLayer) {
-        initialParentId = isFolderLikeLayer(currentActiveLayer)
-          ? currentActiveLayer.id
-          : currentActiveLayer.parentId;
+        insertIndex =
+          currentActiveIdx >= 0
+            ? currentActiveLayer &&
+              isFolderLikeLayer(currentActiveLayer) &&
+              initialParentId === currentActiveLayer.id
+              ? currentActiveIdx + 1
+              : currentActiveIdx
+            : 0;
+      } else {
+        const resolved = resolveUnlockedInsertionTarget(beforeLayers, beforeActiveLayerId);
+        initialParentId = resolved.parentId;
+        insertIndex = resolved.insertIndex;
       }
 
       const resolveLayerName = (list: LayerItem[]) => {
@@ -110,14 +122,6 @@ export function useLayerCrud(ctx: LayerManagerContext) {
       };
 
       let nextLayers = beforeLayers;
-      const insertIndex =
-        currentActiveIdx >= 0
-          ? currentActiveLayer &&
-            isFolderLikeLayer(currentActiveLayer) &&
-            initialParentId === currentActiveLayer.id
-            ? currentActiveIdx + 1
-            : currentActiveIdx
-          : 0;
       if (!beforeLayers.some((l) => l.id === id)) {
         nextLayers = [...beforeLayers];
         nextLayers.splice(insertIndex, 0, createdLayer);
@@ -148,6 +152,9 @@ export function useLayerCrud(ctx: LayerManagerContext) {
 
       const docId = activeSessionIdRef.current;
       const source = prev[sourceIdx];
+      const ancestorEscape = resolveUnlockedAncestorEscape(prev, source.id);
+      const duplicateParentId = ancestorEscape ? ancestorEscape.parentId : source.parentId;
+      const duplicateInsertIdx = ancestorEscape ? ancestorEscape.insertIndex : sourceIdx;
 
       if (!isFolderLikeLayer(source)) {
         const newId = `${source.type}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -155,6 +162,7 @@ export function useLayerCrud(ctx: LayerManagerContext) {
           ...source,
           id: newId,
           name: t('{name} Copy', { name: source.name }),
+          parentId: duplicateParentId,
           vectorStrokes: source.vectorStrokes
             ? JSON.parse(JSON.stringify(source.vectorStrokes))
             : undefined,
@@ -168,7 +176,7 @@ export function useLayerCrud(ctx: LayerManagerContext) {
           styles: source.styles ? JSON.parse(JSON.stringify(source.styles)) : undefined,
         };
         const nextLayers = [...prev];
-        nextLayers.splice(sourceIdx, 0, cloned);
+        nextLayers.splice(duplicateInsertIdx, 0, cloned);
         layersRef.current = nextLayers;
         setLayers(nextLayers);
         setActiveLayerId(newId);
@@ -222,9 +230,9 @@ export function useLayerCrud(ctx: LayerManagerContext) {
         }
       };
 
-      cloneSubtree(source, source.parentId, true);
+      cloneSubtree(source, duplicateParentId, true);
       const nextLayers = [...prev];
-      nextLayers.splice(sourceIdx, 0, ...clonedItems);
+      nextLayers.splice(duplicateInsertIdx, 0, ...clonedItems);
       const nextActiveId = clonedItems[0]?.id ?? beforeActiveLayerId;
       layersRef.current = nextLayers;
       setLayers(nextLayers);
@@ -361,7 +369,7 @@ export function useLayerCrud(ctx: LayerManagerContext) {
       if (!trimmed) return;
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || target.name === trimmed) return;
+      if (!target || target.name === trimmed || isLayerEffectivelyLocked(prev, id)) return;
 
       const next = prev.map((l) => (l.id === id ? { ...l, name: trimmed } : l));
       layersRef.current = next;

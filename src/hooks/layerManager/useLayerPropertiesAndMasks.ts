@@ -28,6 +28,7 @@ import {
   computeBatchVisibility,
   isBackgroundLayerId,
   isLayerEffectivelyLocked,
+  resolveUnlockedInsertionTarget,
 } from './layerTreeOps';
 import { LayerCanvasRegistryApi, LayerManagerContext } from './types';
 import { documentStoreActions } from '../../stores';
@@ -74,7 +75,7 @@ export function useLayerPropertiesAndMasks(
       const clamped = Math.max(0, Math.min(1, opacity));
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || Math.abs(target.opacity - clamped) < 0.0001) return;
+      if (!target || isLayerEffectivelyLocked(prev, id) || Math.abs(target.opacity - clamped) < 0.0001) return;
       const next = prev.map((l) => (l.id === id ? { ...l, opacity: clamped } : l));
       layersRef.current = next;
       setLayers(next);
@@ -135,7 +136,7 @@ export function useLayerPropertiesAndMasks(
     (id: string, blendMode: BlendMode, options?: SetBlendModeOptions) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target) return;
+      if (!target || isLayerEffectivelyLocked(prev, id)) return;
 
       const docId = activeSessionIdRef.current;
       const isPreview = Boolean(options?.preview);
@@ -283,7 +284,12 @@ export function useLayerPropertiesAndMasks(
     (id: string) => {
       const prev = layersRef.current;
       const idx = prev.findIndex((l) => l.id === id);
-      if (idx === -1 || idx === prev.length - 1 || isBackgroundLayerId(id)) {
+      if (
+        idx === -1 ||
+        idx === prev.length - 1 ||
+        isBackgroundLayerId(id) ||
+        isLayerEffectivelyLocked(prev, id)
+      ) {
         return;
       }
       const next = prev.map((l) => (l.id === id ? { ...l, clipped: !l.clipped } : l));
@@ -305,7 +311,7 @@ export function useLayerPropertiesAndMasks(
     (id: string) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target) return;
+      if (!target || isLayerEffectivelyLocked(prev, id)) return;
       const next = prev.map((l) => (l.id === id ? { ...l, alphaLocked: !l.alphaLocked } : l));
       layersRef.current = next;
       setLayers(next);
@@ -324,7 +330,11 @@ export function useLayerPropertiesAndMasks(
   const setLayerColorLabel = useCallback(
     (id: string, colorLabel: LayerColorLabel) => {
       const prev = layersRef.current;
-      const next = computeBatchColorLabel(prev, selectedLayerIdsRef.current, id, colorLabel);
+      if (isLayerEffectivelyLocked(prev, id)) return;
+      const unlockedSelected = selectedLayerIdsRef.current.filter(
+        (sid) => !isLayerEffectivelyLocked(prev, sid)
+      );
+      const next = computeBatchColorLabel(prev, unlockedSelected, id, colorLabel);
       if (next === prev) return;
       layersRef.current = next;
       setLayers(next);
@@ -343,6 +353,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || target.hasMask || target.maskCanvas) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
 
       const next = prev.map((l) =>
         l.id === layerId
@@ -410,6 +421,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || (!target.hasMask && !target.maskCanvas)) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
       const nextEnabled = target.maskEnabled === false;
       const next = prev.map((l) => (l.id === layerId ? { ...l, maskEnabled: nextEnabled } : l));
       layersRef.current = next;
@@ -431,6 +443,7 @@ export function useLayerPropertiesAndMasks(
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === layerId);
       if (!target || (!target.hasMask && !target.maskCanvas)) return;
+      if (isLayerEffectivelyLocked(prev, layerId)) return;
       const nextLinked = target.maskLinked === false;
       const next = prev.map((l) => (l.id === layerId ? { ...l, maskLinked: nextLinked } : l));
       layersRef.current = next;
@@ -527,13 +540,7 @@ export function useLayerPropertiesAndMasks(
           defaultData = customData || sliderAdjustment(type);
       }
 
-      const activeIdx = prev.findIndex((l) => l.id === beforeActiveLayerId);
-      const activeLayer = prev[activeIdx];
-      const parentId = activeLayer
-        ? isFolderLikeLayer(activeLayer)
-          ? activeLayer.id
-          : activeLayer.parentId
-        : null;
+      const { parentId, insertIndex } = resolveUnlockedInsertionTarget(prev, beforeActiveLayerId);
 
       let count = 1;
       const enPrefix = nameTemplate.replace('{n}', '');
@@ -561,12 +568,6 @@ export function useLayerPropertiesAndMasks(
         adjustmentData: defaultData,
       };
 
-      const insertIndex =
-        activeIdx >= 0
-          ? activeLayer && isFolderLikeLayer(activeLayer)
-            ? activeIdx + 1
-            : activeIdx
-          : 0;
       const next = [...prev];
       next.splice(insertIndex, 0, newLayer);
       layersRef.current = next;
@@ -584,7 +585,7 @@ export function useLayerPropertiesAndMasks(
   const updateAdjustmentData = useCallback(
     (layerId: string, data: AdjustmentLayerData) => {
       const prev = layersRef.current;
-      if (!prev.some((l) => l.id === layerId)) return;
+      if (!prev.some((l) => l.id === layerId) || isLayerEffectivelyLocked(prev, layerId)) return;
       const next = prev.map((l) => (l.id === layerId ? { ...l, adjustmentData: data } : l));
       layersRef.current = next;
       setLayers(next);
@@ -605,7 +606,7 @@ export function useLayerPropertiesAndMasks(
     (id: string, styles: LayerStyles) => {
       const prev = layersRef.current;
       const target = prev.find((l) => l.id === id);
-      if (!target || isFolderLikeLayer(target)) return;
+      if (!target || isFolderLikeLayer(target) || isLayerEffectivelyLocked(prev, id)) return;
       const next = prev.map((l) => (l.id === id ? { ...l, styles } : l));
       layersRef.current = next;
       setLayers(next);

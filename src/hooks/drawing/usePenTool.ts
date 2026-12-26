@@ -27,11 +27,13 @@ import { toNativeVectorStrokes } from './useVectorDrawing';
 import { multiplayerService } from '../../services/multiplayerService';
 import { interactiveToolBridge, toolStoreActions, useToolStore } from '../../stores';
 import { t } from '../../i18n';
+import { getEffectiveLockReason, getLockToastMessage } from '../layerManager/layerTreeOps';
 import type { PushHistoryStepFn } from './types';
 
 export interface UsePenToolParams {
   dimensions: CanvasDimensions;
   colorMode: CanvasColorMode;
+  layers?: LayerItem[];
   activeLayer: LayerItem | undefined;
   activeLayerId: string;
   selection: CanvasSelection | null;
@@ -77,6 +79,7 @@ function resolvePenFillColor(
 }
 
 export function usePenTool({
+  layers,
   activeLayer,
   activeLayerId,
   zoomRef,
@@ -143,11 +146,18 @@ export function usePenTool({
       return;
     }
 
+    const commitLockReason = getEffectiveLockReason(
+      layers ?? (activeLayer ? [activeLayer] : []),
+      activeLayerId
+    );
+    if (commitLockReason) {
+      showToast?.(getLockToastMessage(commitLockReason));
+      return;
+    }
     if (
       !activeLayer ||
       (activeLayer.type !== 'raster' && activeLayer.type !== 'vector') ||
       isPixelOnlyVectorLayer(activeLayer) ||
-      activeLayer.locked ||
       !isLayerEffectivelyVisible(activeLayer)
     ) {
       showToast?.(t('Select an unlocked, visible Raster or Vector layer to commit Bézier path'));
@@ -350,11 +360,18 @@ export function usePenTool({
       if (tool !== 'pen') return false;
       e.preventDefault();
 
+      const penLockReason = getEffectiveLockReason(
+        layers ?? (activeLayer ? [activeLayer] : []),
+        activeLayerId
+      );
+      if (penLockReason) {
+        showToast?.(getLockToastMessage(penLockReason));
+        return true;
+      }
       if (
         !activeLayer ||
         (activeLayer.type !== 'raster' && activeLayer.type !== 'vector') ||
         isPixelOnlyVectorLayer(activeLayer) ||
-        activeLayer.locked ||
         !isLayerEffectivelyVisible(activeLayer)
       ) {
         showToast?.(t('Select an unlocked, visible Raster or Vector layer to use the Pen Tool'));

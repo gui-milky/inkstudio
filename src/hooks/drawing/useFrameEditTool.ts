@@ -20,6 +20,7 @@ import type {
 import { interactiveToolBridge, toolStoreActions, useToolStore } from '../../stores';
 import type { SelectedFramePanelStyle } from '../../stores/useToolStore';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
+import { isLayerEffectivelyLocked } from '../layerManager/layerTreeOps';
 import { t } from '../../i18n';
 
 export interface UseFrameEditToolParams {
@@ -85,7 +86,7 @@ export function useFrameEditTool({
         .filter(
           (l) =>
             l.type === 'frame-folder' &&
-            !l.locked &&
+            !isLayerEffectivelyLocked(layers, l.id) &&
             (l.comicFrames?.length ?? 0) > 0 &&
             isLayerEffectivelyVisible(l)
         )

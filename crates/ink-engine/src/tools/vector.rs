@@ -292,7 +292,10 @@ pub fn rasterize_vector_layer(
         if !l.meta.layer_type.has_tiles() {
             return Err("Target layer cannot store rasterized vector tiles".to_string());
         }
-        (l.meta.mono_threshold.unwrap_or(128), l.meta.locked)
+        (
+            l.meta.mono_threshold.unwrap_or(128),
+            doc.is_layer_effectively_locked(layer_id),
+        )
     };
     if locked {
         return Err("Target layer is locked".to_string());
@@ -568,7 +571,7 @@ pub fn rasterize_bezier_path(
         let l = doc
             .layer(&layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
-        if !l.meta.layer_type.has_tiles() || l.meta.locked {
+        if !l.meta.layer_type.has_tiles() || doc.is_layer_effectively_locked(&layer_id) {
             return Err("Target layer is locked or non-raster".to_string());
         }
         (

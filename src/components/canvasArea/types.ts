@@ -463,6 +463,8 @@ export interface CursorStyleParams {
   tool: ToolType;
   fillMethod?: FillMethod;
   selectionCombineMode?: SelectionCombineCursorMode;
+  activeLayerLocked?: boolean;
+  liquifyTarget?: 'current' | 'selected' | 'visible';
 }
 
 export function extractCoalescedEvents(e: React.PointerEvent<HTMLElement>): PointerEvent[] {
@@ -595,6 +597,8 @@ export function getCursorStyle({
   tool,
   fillMethod,
   selectionCombineMode = 'replace',
+  activeLayerLocked = false,
+  liquifyTarget,
 }: CursorStyleParams): React.CSSProperties {
   if (isResizingBrush || heldModifierAction === 'brush-size') {
     return { cursor: 'ew-resize' };
@@ -616,6 +620,24 @@ export function getCursorStyle({
   }
   if (tool === 'pipette' || heldModifierAction === 'eyedropper') {
     return { cursor: PIPETTE_CURSOR_CSS };
+  }
+  if (
+    isOverCanvas &&
+    activeLayerLocked &&
+    (tool === 'brush' ||
+      tool === 'decoration' ||
+      tool === 'eraser' ||
+      tool === 'fill' ||
+      tool === 'easy-fill' ||
+      tool === 'gradient' ||
+      tool === 'shape' ||
+      tool === 'pen' ||
+      tool === 'retouch' ||
+      tool === 'text' ||
+      tool === 'frame' ||
+      (tool === 'liquify' && liquifyTarget !== 'visible'))
+  ) {
+    return { cursor: 'not-allowed' };
   }
   if (tool === 'text') {
     return { cursor: 'text' };

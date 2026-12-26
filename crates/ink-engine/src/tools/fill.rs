@@ -170,7 +170,7 @@ pub(super) fn resolve_target_layer_id(doc: &Document, explicit: Option<&str>) ->
     if !node.meta.layer_type.has_tiles() {
         return Err("Target layer is not a raster/paintable layer".to_string());
     }
-    if node.meta.locked {
+    if doc.is_layer_effectively_locked(&lid) {
         return Err("Target layer is locked".to_string());
     }
     Ok(lid)

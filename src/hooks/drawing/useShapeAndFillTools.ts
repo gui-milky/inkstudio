@@ -18,7 +18,10 @@ import {
   usesFillBrush,
 } from '../../types/editor';
 import {
+  getEffectiveLockReason,
+  getLockToastMessage,
   isBackgroundLayerId,
+  isLayerEffectivelyLocked,
   resolveLiquifyTargetLayers,
 } from '../layerManager/layerTreeOps';
 import {
@@ -726,7 +729,10 @@ export function useShapeAndFillTools({
     }
     // A text that is still open is replaced now, not when the font is there
     setTextSession(null);
-    const textOf = () => layersRef.current.find((l) => l.id === session.editingLayerId && !l.locked)?.textData;
+    const textOf = () =>
+      layersRef.current.find(
+        (l) => l.id === session.editingLayerId && !isLayerEffectivelyLocked(layersRef.current, l.id)
+      )?.textData;
     const { tool } = useToolStore.getState();
     const { activeDocumentId } = useDocumentStore.getState();
     const text = textOf();
@@ -761,8 +767,9 @@ export function useShapeAndFillTools({
 
   const openLayerForEditing = useCallback(
     (layer: LayerItem): boolean => {
-      if (layer.locked) {
-        showToast?.(t('Layer is locked'));
+      const lockReason = getEffectiveLockReason(layersRef.current, layer.id);
+      if (lockReason) {
+        showToast?.(getLockToastMessage(lockReason));
         return false;
       }
       if (layer.type === 'text' && layer.textData) {
@@ -1190,10 +1197,14 @@ export function useShapeAndFillTools({
 
       if (tool === 'shape') {
         e.preventDefault();
+        const lockReason = getEffectiveLockReason(layers, activeLayerId);
+        if (lockReason) {
+          showToast?.(getLockToastMessage(lockReason));
+          return true;
+        }
         if (
           !activeLayer ||
           activeLayer.type !== 'raster' ||
-          activeLayer.locked ||
           !isLayerEffectivelyVisible(activeLayer)
         ) {
           showToast?.(t('Select an unlocked, visible raster layer to draw shapes'));
@@ -1244,7 +1255,7 @@ export function useShapeAndFillTools({
           const hasAnyEditableVisible = layers.some(
             (l) =>
               l.type === 'raster' &&
-              !l.locked &&
+              !isLayerEffectivelyLocked(layers, l.id) &&
               !isBackgroundLayerId(l.id) &&
               isLayerEffectivelyVisible(l)
           );
@@ -1263,7 +1274,7 @@ export function useShapeAndFillTools({
                 .filter(
                   (l) =>
                     hasTileBackedLayer(l) &&
-                    !l.locked &&
+                    !isLayerEffectivelyLocked(layers, l.id) &&
                     !isBackgroundLayerId(l.id) &&
                     isLayerEffectivelyVisible(l)
                 )
@@ -1331,8 +1342,9 @@ export function useShapeAndFillTools({
           showToast?.(t('Select a raster layer to use the Fill tool'));
           return true;
         }
-        if (activeLayer.locked) {
-          showToast?.(t('Active layer is locked'));
+        const fillLockReason = getEffectiveLockReason(layers, activeLayerId);
+        if (fillLockReason) {
+          showToast?.(getLockToastMessage(fillLockReason));
           return true;
         }
         if (!isLayerEffectivelyVisible(activeLayer)) {
@@ -1699,7 +1711,7 @@ export function useShapeAndFillTools({
         if (
           !activeLayer ||
           activeLayer.type !== 'raster' ||
-          activeLayer.locked ||
+          isLayerEffectivelyLocked(layers, activeLayerId) ||
           !isLayerEffectivelyVisible(activeLayer)
         ) {
           void nativeClearToolPreview();
@@ -1798,7 +1810,7 @@ export function useShapeAndFillTools({
           !activeLayerId ||
           !activeLayer ||
           activeLayer.type !== 'raster' ||
-          activeLayer.locked ||
+          isLayerEffectivelyLocked(layers, activeLayerId) ||
           !isLayerEffectivelyVisible(activeLayer)
         ) {
           cancelFillAreaPreview();

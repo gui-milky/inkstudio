@@ -165,6 +165,90 @@ export function hasLockedAncestor(
   return false;
 }
 
+export function getLockToastMessage(reason: DeleteLockReason): string {
+  return reason === 'group' ? t('Group is locked') : t('Layer is locked');
+}
+
+/**
+ * If `layerId` has any locked strict ancestor folder, returns `{ parentId, insertIndex }`
+ * placing a new item directly above the topmost locked ancestor folder.
+ */
+export function resolveUnlockedAncestorEscape(
+  layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked'>>,
+  layerId: string | null | undefined
+): { parentId: string | null; insertIndex: number } | null {
+  if (!layerId) return null;
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  let parentId = byId.get(layerId)?.parentId ?? null;
+  let topmostLockedId: string | null = null;
+  let depth = 0;
+  while (parentId && depth < 64) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    if (parent.locked) {
+      topmostLockedId = parent.id;
+    }
+    parentId = parent.parentId ?? null;
+    depth++;
+  }
+  if (!topmostLockedId) return null;
+  const topIdx = layers.findIndex((l) => l.id === topmostLockedId);
+  if (topIdx < 0) return null;
+  return {
+    parentId: layers[topIdx].parentId ?? null,
+    insertIndex: topIdx,
+  };
+}
+
+/**
+ * Resolves `{ parentId, insertIndex }` for inserting or pasting a new layer relative to
+ * `anchorLayerId`, escaping directly above the topmost locked ancestor folder so the new layer
+ * is immediately editable and never trapped inside a locked group.
+ */
+export function resolveUnlockedInsertionTarget(
+  layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked' | 'type'>>,
+  anchorLayerId: string | null | undefined
+): { parentId: string | null; insertIndex: number } {
+  if (!anchorLayerId) {
+    return { parentId: null, insertIndex: 0 };
+  }
+  const anchorIdx = layers.findIndex((l) => l.id === anchorLayerId);
+  if (anchorIdx < 0) {
+    return { parentId: null, insertIndex: 0 };
+  }
+  const anchor = layers[anchorIdx];
+  const byId = new Map(layers.map((l) => [l.id, l] as const));
+  const anchorIsFolder = isFolderLikeLayer(anchor);
+
+  let topmostLockedId: string | null = anchorIsFolder && anchor.locked ? anchor.id : null;
+  let curParentId = anchor.parentId ?? null;
+  let depth = 0;
+  while (curParentId && depth < 64) {
+    const parent = byId.get(curParentId);
+    if (!parent) break;
+    if (parent.locked) {
+      topmostLockedId = parent.id;
+    }
+    curParentId = parent.parentId ?? null;
+    depth++;
+  }
+
+  if (topmostLockedId) {
+    const topIdx = layers.findIndex((l) => l.id === topmostLockedId);
+    if (topIdx >= 0) {
+      return {
+        parentId: layers[topIdx].parentId ?? null,
+        insertIndex: topIdx,
+      };
+    }
+  }
+
+  if (anchorIsFolder) {
+    return { parentId: anchor.id, insertIndex: anchorIdx + 1 };
+  }
+  return { parentId: anchor.parentId ?? null, insertIndex: anchorIdx };
+}
+
 export function getEffectiveLockReason(
   layers: ReadonlyArray<Pick<LayerItem, 'id' | 'parentId' | 'locked' | 'type'>>,
   layerId: string | null | undefined
@@ -335,7 +419,12 @@ export function resolveLiquifyTargetLayers(
   isLayerEffectivelyVisible: (layer: LayerItem) => boolean
 ): LiquifyLayerResolution {
   const isEditableRaster = (l: LayerItem | undefined): l is LayerItem =>
-    Boolean(l && l.type === 'raster' && !l.locked && isLayerEffectivelyVisible(l));
+    Boolean(
+      l &&
+        l.type === 'raster' &&
+        !isLayerEffectivelyLocked(layers, l.id) &&
+        isLayerEffectivelyVisible(l)
+    );
 
   if (target === 'visible') {
     return { ok: true, multiLayer: true, layerIds: null };
@@ -453,7 +542,7 @@ export function computeMergeFolderLayers(
   if (folderIdx < 0) return null;
 
   const folder = layers[folderIdx];
-  if (!folder || !isFolderLikeLayer(folder) || folder.locked) {
+  if (!folder || !isFolderLikeLayer(folder) || isLayerProtectedFromDelete(layers, folder.id)) {
     return null;
   }
 

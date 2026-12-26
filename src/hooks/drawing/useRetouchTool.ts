@@ -14,6 +14,7 @@ import {
 } from '../../utils/nativeEngineBridge';
 import { toolStoreActions, useToolStore } from '../../stores';
 import { t } from '../../i18n';
+import { getEffectiveLockReason, getLockToastMessage } from '../layerManager/layerTreeOps';
 import type { PushHistoryStepFn } from './types';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
 
@@ -49,6 +50,7 @@ export interface UseRetouchToolResult {
 }
 
 export function useRetouchTool({
+  layers,
   activeLayer,
   activeLayerId,
   flushPendingHistoryTasks,
@@ -162,10 +164,14 @@ export function useRetouchTool({
         return true;
       }
 
+      const lockReason = getEffectiveLockReason(layers, activeLayerId);
+      if (lockReason) {
+        showToast?.(getLockToastMessage(lockReason));
+        return true;
+      }
       if (
         !activeLayer ||
         activeLayer.type !== 'raster' ||
-        activeLayer.locked ||
         !isLayerEffectivelyVisible(activeLayer)
       ) {
         showToast?.(t('Select an unlocked, visible raster layer to use Retouch tools'));

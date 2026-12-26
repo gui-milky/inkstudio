@@ -28,6 +28,7 @@ import {
 } from '../../utils/nativeEngineBridge';
 import { interactiveToolBridge, toolStoreActions, useToolStore } from '../../stores';
 import { t } from '../../i18n';
+import { getEffectiveLockReason, getLockToastMessage } from '../layerManager/layerTreeOps';
 import type { PushHistoryStepFn } from './types';
 import { guardCollabEdit } from '../../utils/collabEditGuard';
 
@@ -41,6 +42,7 @@ export interface GradientMeshMarqueeRect {
 export interface UseGradientToolParams {
   dimensions: CanvasDimensions;
   colorMode: CanvasColorMode;
+  layers?: LayerItem[];
   activeLayer: LayerItem | undefined;
   activeLayerId: string;
   selection: CanvasSelection | null;
@@ -72,6 +74,7 @@ export interface UseGradientToolResult {
 
 export function useGradientTool({
   dimensions,
+  layers,
   activeLayer,
   activeLayerId,
   selection,
@@ -174,10 +177,17 @@ export function useGradientTool({
   }, []);
 
   const canPaintActiveLayer = useCallback((): boolean => {
+    const lockReason = getEffectiveLockReason(
+      layers ?? (activeLayer ? [activeLayer] : []),
+      activeLayerId
+    );
+    if (lockReason) {
+      showToast?.(getLockToastMessage(lockReason));
+      return false;
+    }
     if (
       !activeLayer ||
       activeLayer.type !== 'raster' ||
-      activeLayer.locked ||
       !isLayerEffectivelyVisible(activeLayer)
     ) {
       showToast?.(t('Select an unlocked, visible raster layer to apply gradients'));
@@ -185,7 +195,7 @@ export function useGradientTool({
     }
     // Collab: viewers and layers reserved by another participant are read-only.
     return guardCollabEdit(activeLayer.id);
-  }, [activeLayer, isLayerEffectivelyVisible, showToast]);
+  }, [activeLayer, activeLayerId, isLayerEffectivelyVisible, layers, showToast]);
 
   const handleInitGradientMesh = useCallback(() => {
     const { gradientSettings, primaryColor, secondaryColor } = useToolStore.getState();

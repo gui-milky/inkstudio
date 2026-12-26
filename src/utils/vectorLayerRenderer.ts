@@ -1,3 +1,4 @@
+import { isLayerEffectivelyLocked } from '../hooks/layerManager/layerTreeOps';
 import {
   CanvasDimensions,
   LayerItem,
@@ -100,7 +101,7 @@ export function hitTestEditableVectorLayer(
   filterType?: 'text'
 ): LayerItem | null {
   for (const layer of layers) {
-    if (!isLayerVisible(layer) || layer.locked) continue;
+    if (!isLayerVisible(layer) || isLayerEffectivelyLocked(layers, layer.id)) continue;
     if (filterType && layer.type !== filterType) continue;
     if (layer.type === 'text' && layer.textData && hitTestTextLayer(layer.textData, pt)) {
       return layer;

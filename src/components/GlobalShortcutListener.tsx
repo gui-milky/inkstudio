@@ -70,6 +70,7 @@ import {
   workspaceStoreActions,
 } from '../stores';
 import { TextPlacementSession } from '../hooks/drawing/useShapeAndFillTools';
+import { isLayerEffectivelyLocked } from '../hooks/layerManager/layerTreeOps';
 import { isImeComposing, t, td } from '../i18n';
 
 export interface GlobalShortcutListenerProps {
@@ -493,7 +494,7 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
           if (
             !p.hasOpenDocument ||
             !p.activeLayer ||
-            p.activeLayer.locked ||
+            isLayerEffectivelyLocked(p.layers, p.activeLayer.id) ||
             p.activeLayer.type !== 'raster'
           ) {
             return;
@@ -505,7 +506,7 @@ export const GlobalShortcutListener: React.FC<GlobalShortcutListenerProps> = Rea
           if (
             !p.hasOpenDocument ||
             !p.activeLayer ||
-            p.activeLayer.locked ||
+            isLayerEffectivelyLocked(p.layers, p.activeLayer.id) ||
             p.activeLayer.type !== 'raster'
           ) {
             return;

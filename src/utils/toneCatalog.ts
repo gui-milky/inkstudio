@@ -1,3 +1,4 @@
+import { isLayerEffectivelyLocked } from '../hooks/layerManager/layerTreeOps';
 import type { LayerItem, ToneDotShape, ToneLayerSettings, TonePosterizeStep } from '../types/editor';
 import { isDedicatedToneLayer } from '../types/editor';
 import { SURFACE_TEXTURE_CATALOG } from './proceduralBrushTips';
@@ -173,7 +174,7 @@ export function findSameToneLayer(
       l.toneEnabled &&
       isDedicatedToneLayer(l) &&
       l.visible &&
-      !l.locked &&
+      !isLayerEffectivelyLocked(layers, l.id) &&
       !l.alphaLocked &&
       !l.clipped &&
       !l.hasMask &&

@@ -515,7 +515,7 @@ pub fn commit_gradient_to_document(
         let l = doc
             .layer(&layer_id)
             .ok_or_else(|| format!("Layer not found: {layer_id}"))?;
-        if !l.meta.layer_type.has_tiles() || l.meta.locked {
+        if !l.meta.layer_type.has_tiles() || doc.is_layer_effectively_locked(&layer_id) {
             return Err("Target layer is locked or non-raster".to_string());
         }
         (

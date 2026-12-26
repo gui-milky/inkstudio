@@ -23,6 +23,8 @@ import {
   cloneLayerItemForHistory,
   createLayerTreeSnapshotDelta,
   getFolderDescendantIds,
+  isLayerEffectivelyLocked,
+  resolveUnlockedInsertionTarget,
 } from './layerTreeOps';
 import { LayerManagerContext } from './types';
 import { useLiveLayers } from './useLiveLayers';
@@ -117,6 +119,9 @@ export function useLayerSpecialLayers(
       if (editingLayerId) {
         const existing = beforeLayers.find((l) => l.id === editingLayerId);
         if (existing && existing.type === 'text') {
+          if (isLayerEffectivelyLocked(beforeLayers, editingLayerId)) {
+            return existing;
+          }
           const updated: LayerItem = {
             ...existing,
             name: snippet,
@@ -213,7 +218,7 @@ export function useLayerSpecialLayers(
       const beforeActiveLayerId = activeLayerIdRef.current;
       const activeIdx = beforeLayers.findIndex((l) => l.id === beforeActiveLayerId);
       const currentActiveLayer = activeIdx >= 0 ? beforeLayers[activeIdx] : undefined;
-      const insertIndex = activeIdx >= 0 ? activeIdx : 0;
+      const { insertIndex } = resolveUnlockedInsertionTarget(beforeLayers, beforeActiveLayerId);
       const insertBeforeLayerId = beforeLayers[insertIndex]?.id ?? null;
 
       const folderId = `frame-folder-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
@@ -342,6 +347,7 @@ export function useLayerSpecialLayers(
       const current = layersRef.current;
       const folderIdx = current.findIndex((l) => l.id === folderId && l.type === 'frame-folder');
       if (folderIdx < 0) return { divided: false };
+      if (isLayerEffectivelyLocked(current, folderId)) return { divided: false };
       const folder = current[folderIdx];
       const frames = folder.comicFrames || [];
       if (frames.length === 0) return { divided: false };
@@ -455,8 +461,10 @@ export function useLayerSpecialLayers(
   // Replaces the panels of one or more frame folders as a single undo step
   const updateFrameFolders = useCallback(
     (updates: FrameFolderUpdate[], options: UpdateFrameFoldersOptions): boolean => {
-      const byId = new Map(updates.map((u) => [u.folderId, u.frames]));
       const current = layersRef.current;
+      const unlockedUpdates = updates.filter((u) => !isLayerEffectivelyLocked(current, u.folderId));
+      if (unlockedUpdates.length === 0) return false;
+      const byId = new Map(unlockedUpdates.map((u) => [u.folderId, u.frames]));
       if (!current.some((l) => l.type === 'frame-folder' && byId.has(l.id))) return false;
       const next = current.map((l) => {
         const frames = l.type === 'frame-folder' ? byId.get(l.id) : undefined;
@@ -467,9 +475,9 @@ export function useLayerSpecialLayers(
 
       const docId = activeSessionIdRef.current;
       if (!docId) return true;
-      if (updates.length === 1) {
-        void updateNativeLayer(docId, updates[0].folderId, {
-          comicFrames: updates[0].frames,
+      if (unlockedUpdates.length === 1) {
+        void updateNativeLayer(docId, unlockedUpdates[0].folderId, {
+          comicFrames: unlockedUpdates[0].frames,
           recordHistory: true,
           historyLabel: options.historyLabel,
           coalesceKey: options.coalesceKey,
@@ -517,7 +525,7 @@ export function useLayerSpecialLayers(
     (id: string): boolean => {
       const beforeLayers = layersRef.current;
       const target = beforeLayers.find((l) => l.id === id);
-      if (!target) return false;
+      if (!target || isLayerEffectivelyLocked(beforeLayers, id)) return false;
       if (target.type !== 'text' && target.type !== 'vector') {
         return false;
       }

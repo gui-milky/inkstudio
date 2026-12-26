@@ -1131,7 +1131,7 @@ pub fn apply_image_op_to_document(
         .meta
         .mono_threshold
         .unwrap_or(128);
-    if doc.layer(&lid).is_some_and(|l| l.meta.locked) {
+    if doc.is_layer_effectively_locked(&lid) {
         return Err("Target layer is locked".to_string());
     }
 

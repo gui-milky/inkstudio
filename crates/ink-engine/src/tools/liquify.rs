@@ -1185,7 +1185,7 @@ impl GpuLiquifyEngine {
         if let Some(ids) = explicit_layer_ids {
             for id in ids {
                 if let Some(l) = doc.layer(id) {
-                    if l.meta.layer_type.has_tiles() && !l.meta.locked {
+                    if l.meta.layer_type.has_tiles() && !doc.is_layer_effectively_locked(&l.meta.id) {
                         target_ids.push(l.meta.id.clone());
                     }
                 }
@@ -1193,7 +1193,7 @@ impl GpuLiquifyEngine {
         } else if multi_layer {
             for l in &doc.layers {
                 if l.meta.layer_type.has_tiles()
-                    && !l.meta.locked
+                    && !doc.is_layer_effectively_locked(&l.meta.id)
                     && doc.is_layer_effectively_visible(&l.meta.id)
                     && !Document::is_background_layer_id(&l.meta.id)
                 {
@@ -1202,7 +1202,7 @@ impl GpuLiquifyEngine {
             }
         } else if let Some(active_id) = doc.active_layer_id.as_deref() {
             if let Some(l) = doc.layer(active_id) {
-                if l.meta.layer_type.has_tiles() && !l.meta.locked {
+                if l.meta.layer_type.has_tiles() && !doc.is_layer_effectively_locked(&l.meta.id) {
                     target_ids.push(l.meta.id.clone());
                 }
             }
