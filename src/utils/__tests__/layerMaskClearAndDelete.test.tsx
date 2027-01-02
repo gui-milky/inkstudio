@@ -1036,7 +1036,7 @@ describe('Layer Mask Clear & Delete targeting', () => {
     expect(Boolean(onAddLayerMask.mock.calls[0][1]?.invert)).toBe(false);
   });
 
-  it('RightSidebar context menu places Ungroup (Ctrl+Shift+G) directly under Group (Ctrl+G) for regular folders and hides it on non-folders/frame-folders', () => {
+  it('RightSidebar context menu renders shortcut hints separately for Transform Folder, Group, and Ungroup, places Ungroup directly under Group for regular folders, and hides it on non-folders/frame-folders', () => {
     const onUngroupLayers = vi.fn();
     const folder = makeLayer({ id: 'f1', name: 'Folder 1', type: 'folder' });
     const lockedFolder = makeLayer({ id: 'f-lock', name: 'Locked Folder', type: 'folder', locked: true });
@@ -1065,6 +1065,7 @@ describe('Layer Mask Clear & Delete targeting', () => {
             onUndo={vi.fn()}
             onRedo={vi.fn()}
             onSelectLayer={vi.fn()}
+            onTransformLayer={vi.fn()}
             onGroupSelectedLayers={vi.fn()}
             onUngroupLayers={onUngroupLayers}
             onAddLayer={vi.fn()}
@@ -1116,12 +1117,30 @@ describe('Layer Mask Clear & Delete targeting', () => {
       return findButtons(menuEl!);
     };
 
-    // 1. Unlocked regular folder -> Ungroup directly below Group and calls onUngroupLayers('f1')
+    const getSpans = (btn: MiniEl) =>
+      btn.childNodes.filter((c): c is MiniEl => c instanceof MiniEl && c.tagName === 'SPAN');
+
+    // 1. Unlocked regular folder -> Transform Folder, Group, and Ungroup render clean labels + right-aligned shortcut hints
     const folderButtons = openRowContextMenu('f1');
-    const groupIdx = folderButtons.findIndex((b) => b.textContent === 'Group (Ctrl+G)');
-    const ungroupIdx = folderButtons.findIndex((b) => b.textContent === 'Ungroup (Ctrl+Shift+G)');
+    const transformBtn = folderButtons.find(
+      (b) => b.getAttribute('data-testid') === 'context-menu-transform-folder'
+    );
+    expect(transformBtn).toBeDefined();
+    expect(getSpans(transformBtn!).map((s) => s.textContent)).toEqual(['Transform Folder', 'Ctrl+T']);
+
+    const groupIdx = folderButtons.findIndex(
+      (b) => b.getAttribute('data-testid') === 'context-menu-group'
+    );
+    const ungroupIdx = folderButtons.findIndex(
+      (b) => b.getAttribute('data-testid') === 'context-menu-ungroup'
+    );
     expect(groupIdx).toBeGreaterThanOrEqual(0);
     expect(ungroupIdx).toBe(groupIdx + 1);
+    expect(getSpans(folderButtons[groupIdx]).map((s) => s.textContent)).toEqual(['Group', 'Ctrl+G']);
+    expect(getSpans(folderButtons[ungroupIdx]).map((s) => s.textContent)).toEqual([
+      'Ungroup',
+      'Ctrl+Shift+G',
+    ]);
     expect(folderButtons[ungroupIdx].disabled).toBe(false);
     act(() => {
       folderButtons[ungroupIdx].click();
@@ -1131,18 +1150,24 @@ describe('Layer Mask Clear & Delete targeting', () => {
     // 2. Locked regular folder -> Ungroup shown as disabled with lock tooltip
     onUngroupLayers.mockClear();
     const lockedButtons = openRowContextMenu('f-lock');
-    const lockedUngroup = lockedButtons.find((b) => b.textContent === 'Ungroup (Ctrl+Shift+G)');
+    const lockedUngroup = lockedButtons.find(
+      (b) => b.getAttribute('data-testid') === 'context-menu-ungroup'
+    );
     expect(lockedUngroup).toBeDefined();
     expect(lockedUngroup?.disabled).toBe(true);
     expect(lockedUngroup?.getAttribute('title')).toBe('Group is locked');
 
     // 3. Raster layer -> Ungroup hidden
     const rasterButtons = openRowContextMenu('r1');
-    expect(rasterButtons.find((b) => b.textContent === 'Ungroup (Ctrl+Shift+G)')).toBeUndefined();
+    expect(
+      rasterButtons.find((b) => b.getAttribute('data-testid') === 'context-menu-ungroup')
+    ).toBeUndefined();
 
     // 4. Frame border folder -> Ungroup hidden
     const frameButtons = openRowContextMenu('ff1');
-    expect(frameButtons.find((b) => b.textContent === 'Ungroup (Ctrl+Shift+G)')).toBeUndefined();
+    expect(
+      frameButtons.find((b) => b.getAttribute('data-testid') === 'context-menu-ungroup')
+    ).toBeUndefined();
 
     // 5. Shortcut registration check
     const cmd = DEFAULT_COMMANDS.find((c) => c.id === 'layer.ungroup');

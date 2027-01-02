@@ -95,6 +95,7 @@ import {
   positionContextSubmenu,
 } from '../utils/contextMenuPosition';
 import { getActiveCssZoom } from '../utils/interfaceScale';
+import { formatCompactShortcutHint } from '../utils/shortcutManager';
 import {
   useToolStore,
   toolStoreActions,
@@ -1043,6 +1044,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
     (s) => s.appSettings.appearance.layerThumbBackground ?? 'light'
   );
   const density = useUiStore((s) => s.appSettings.appearance.density ?? 'balanced');
+  const shortcutOverrides = useUiStore((s) => s.appSettings.shortcuts);
+  const { transformShortcutHint, groupShortcutHint, ungroupShortcutHint } = useMemo(
+    () => ({
+      transformShortcutHint: formatCompactShortcutHint('edit.transform', shortcutOverrides),
+      groupShortcutHint: formatCompactShortcutHint('layer.group', shortcutOverrides),
+      ungroupShortcutHint: formatCompactShortcutHint('layer.ungroup', shortcutOverrides),
+    }),
+    [shortcutOverrides]
+  );
   const movingToneLayerId = useToneMoveStore((s) => s.layerId);
   const docDimensions = useDocumentStore((s) => s.dimensions);
   const layerActionBarPosition = useWorkspaceStore((s) => s.layerActionBarPosition);
@@ -3918,19 +3928,29 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
                   {onTransformLayer && (
                     <button
                       type="button"
+                      data-testid="context-menu-transform-folder"
                       disabled={targetEffectivelyLocked}
                       onClick={() => {
                         if (targetEffectivelyLocked) return;
                         onTransformLayer();
                         setContextMenu(null);
                       }}
-                      className={`w-full text-left px-2.5 py-1 rounded-ui-xs ${
+                      className={`w-full text-left px-2.5 py-1 rounded-ui-xs flex items-center justify-between gap-3 ${
                         targetEffectivelyLocked
                           ? 'text-ui-disabled cursor-not-allowed'
                           : 'hover:bg-ui-control-hover cursor-pointer'
                       }`}
                     >
-                      {t('Transform Folder (Ctrl+T)')}
+                      <span>{t('Transform Folder')}</span>
+                      {transformShortcutHint && (
+                        <span
+                          className={`text-[9px] font-ui-mono shrink-0 ${
+                            targetEffectivelyLocked ? 'text-ui-disabled' : 'text-ui-muted'
+                          }`}
+                        >
+                          {transformShortcutHint}
+                        </span>
+                      )}
                     </button>
                   )}
                   <div className="my-0.5 border-t border-ui-subtle" />
@@ -3940,13 +3960,19 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
               {onGroupSelectedLayers && (
                 <button
                   type="button"
+                  data-testid="context-menu-group"
                   onClick={() => {
                     onGroupSelectedLayers();
                     setContextMenu(null);
                   }}
-                  className="w-full text-left px-2.5 py-1 rounded-ui-xs hover:bg-ui-control-hover cursor-pointer"
+                  className="w-full text-left px-2.5 py-1 rounded-ui-xs hover:bg-ui-control-hover flex items-center justify-between gap-3 cursor-pointer"
                 >
-                  {t('Group (Ctrl+G)')}
+                  <span>{t('Group')}</span>
+                  {groupShortcutHint && (
+                    <span className="text-[9px] text-ui-muted font-ui-mono shrink-0">
+                      {groupShortcutHint}
+                    </span>
+                  )}
                 </button>
               )}
 
@@ -3961,13 +3987,22 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
                     onUngroupLayers(isMultiSelection ? undefined : targetLayer.id);
                     setContextMenu(null);
                   }}
-                  className={`w-full text-left px-2.5 py-1 rounded-ui-xs ${
+                  className={`w-full text-left px-2.5 py-1 rounded-ui-xs flex items-center justify-between gap-3 ${
                     isContextUngroupLocked
                       ? 'text-ui-disabled cursor-not-allowed'
                       : 'hover:bg-ui-control-hover cursor-pointer'
                   }`}
                 >
-                  {t('Ungroup (Ctrl+Shift+G)')}
+                  <span>{t('Ungroup')}</span>
+                  {ungroupShortcutHint && (
+                    <span
+                      className={`text-[9px] font-ui-mono shrink-0 ${
+                        isContextUngroupLocked ? 'text-ui-disabled' : 'text-ui-muted'
+                      }`}
+                    >
+                      {ungroupShortcutHint}
+                    </span>
+                  )}
                 </button>
               )}
 
