@@ -1628,15 +1628,7 @@ pub(crate) fn commit_floating_and_report(
     let dx = fl.x - fl.orig_x;
     let dy = fl.y - fl.orig_y;
     if dx != 0 || dy != 0 {
-        let old_bounds = sel.bounds;
-        let old_buf = sel.read_rect(old_bounds);
-        let shifted_rect = RectI32::new(
-            old_bounds.x + dx,
-            old_bounds.y + dy,
-            old_bounds.width,
-            old_bounds.height,
-        );
-        sel.combine_rect(shifted_rect, &old_buf, SelectionCombineMode::Replace);
+        sel.translate(dx, dy);
     }
 
     let (after, meta) = if sel.is_empty() {
@@ -1653,4 +1645,43 @@ pub(crate) fn commit_floating_and_report(
     }
     doc.selection = after;
     Ok((meta, written))
+}
+
+/// Returns true if `(x, y)` lies within `radius` document pixels of the active selection's
+/// marching-ants border.
+pub fn hit_test_selection_border(doc: &Document, x: i32, y: i32, radius: i32) -> bool {
+    doc.selection
+        .as_ref()
+        .is_some_and(|sel| sel.hit_test_border(x, y, radius))
+}
+
+/// Sets a transient live translation preview `(dx, dy)` on the selection outline (zero tile
+/// rewrites and zero layer pixel changes). Pass `(0, 0)` to cancel a preview.
+pub fn preview_selection_offset(doc: &mut Document, dx: i32, dy: i32) -> SelectionMetaSnapshot {
+    if let Some(ref mut sel) = doc.selection {
+        if sel.floating.is_none() {
+            sel.preview_offset = (dx, dy);
+            doc.dirty_for_render = true;
+        }
+        return sel.snapshot_meta();
+    }
+    SelectionMetaSnapshot::empty()
+}
+
+/// Translates ONLY the selection mask by `(dx, dy)` document pixels without modifying any layer
+/// pixels or recording a history step (consistent with all other pure selection operations).
+pub fn translate_selection_mask(doc: &mut Document, dx: i32, dy: i32) -> SelectionMetaSnapshot {
+    let Some(ref mut sel) = doc.selection else {
+        return SelectionMetaSnapshot::empty();
+    };
+    if sel.floating.is_some() {
+        return sel.snapshot_meta();
+    }
+    sel.translate(dx, dy);
+    doc.dirty_for_render = true;
+    if sel.is_empty() {
+        doc.selection = None;
+        return SelectionMetaSnapshot::empty();
+    }
+    sel.snapshot_meta()
 }
