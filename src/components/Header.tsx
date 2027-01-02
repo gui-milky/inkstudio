@@ -242,7 +242,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
       {/* Left: Brand Mark + Button to Home and Back + Menu Bar */}
       <div
         className={`relative flex items-center gap-1.5 min-w-0 shrink overflow-x-auto no-scrollbar ${
-          isTransformActive ? 'cursor-not-allowed' : ''
+          isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
         }`}
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         onPointerDownCapture={isTransformActive ? handleBlockedInteraction : undefined}
@@ -277,7 +277,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
         data-tauri-drag-region
         data-testid="header-command-area"
         className={`relative flex-1 min-w-0 overflow-hidden flex items-center justify-start ${
-          isTransformActive ? 'cursor-not-allowed' : ''
+          isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
         }`}
         onPointerDownCapture={isTransformActive ? handleBlockedInteraction : undefined}
         onClickCapture={isTransformActive ? handleBlockedInteraction : undefined}
@@ -300,7 +300,7 @@ export const Header: React.FC<HeaderProps> = React.memo(({
             setButtonMenu({ x: e.clientX, y: e.clientY });
           }}
           className={`flex items-center gap-1.5 shrink-0 ${
-            isTransformActive ? 'cursor-not-allowed' : ''
+            isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
           }`}
           onPointerDownCapture={isTransformActive ? handleBlockedInteraction : undefined}
           onClickCapture={isTransformActive ? handleBlockedInteraction : undefined}

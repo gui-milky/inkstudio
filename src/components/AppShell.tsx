@@ -1353,7 +1353,7 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
                     aria-disabled={isTransformActive || undefined}
                     onPointerDownCapture={isTransformActive ? handleBlockedBarEvent : undefined}
                     onClickCapture={isTransformActive ? handleBlockedBarEvent : undefined}
-                    className={isTransformActive ? 'cursor-not-allowed' : undefined}
+                    className={isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : undefined}
                   >
                     <StatusBarContainer
                       zoom={zoom}
@@ -1370,7 +1370,7 @@ export const AppShell: React.FC<AppShellProps> = React.memo(
                   aria-disabled={isTransformActive || undefined}
                   onPointerDownCapture={isTransformActive ? handleBlockedBarEvent : undefined}
                   onClickCapture={isTransformActive ? handleBlockedBarEvent : undefined}
-                  className={isTransformActive ? 'cursor-not-allowed' : undefined}
+                  className={isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : undefined}
                 >
                   <DocumentTabBar
                     documents={documents}

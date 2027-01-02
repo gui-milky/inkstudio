@@ -351,7 +351,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           {/* Left: Options Menu Trigger (hamburger icon) */}
           <div
             className={`flex items-center shrink-0 ${
-              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+              isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
             }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -441,7 +441,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
                         : 'w-6 px-0 justify-center shrink-0'
                     } rounded-ui-xs flex items-center gap-1 text-[10.5px] transition-colors ${
                       isTransformActive
-                        ? 'cursor-not-allowed'
+                        ? 'cursor-not-allowed [&_*]:!cursor-not-allowed'
                         : lockMove
                           ? 'cursor-pointer'
                           : 'cursor-grab active:cursor-grabbing'
@@ -478,7 +478,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           {/* Upper-Right Corner: Pin (Reattach), Minus (Collapse/Hide), Close (X) */}
           <div
             className={`flex items-center gap-0.5 shrink-0 ${
-              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+              isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
             }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
@@ -534,7 +534,7 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
             data-testid={`floating-panel-body-${activePanelId}`}
             aria-disabled={isTransformActive || undefined}
             className={`flex-1 min-h-0 overflow-hidden flex flex-col rounded-b-ui-md bg-ui-panel ${
-              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+              isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
             }`}
           >
             {renderPanelBody(activePanelId, panel.width, bodyHeight)}

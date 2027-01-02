@@ -3354,7 +3354,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
         cleanup();
         if (!wasActive) return;
 
-        if (!finalTarget || finalTarget.kind === 'self-noop') {
+        if (isTransformActiveRef.current || !finalTarget || finalTarget.kind === 'self-noop') {
           workspaceStoreActions.moveFloatingPanel(
             floatingId,
             origX + (ev.clientX - startX),
@@ -3646,7 +3646,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
           onPointerDownCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
           onClickCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
           className={`flex h-full shrink-0 gap-px relative z-20 has-[[data-dock-popover]]:z-[36] ${
-            isTransformActive ? 'cursor-not-allowed' : ''
+            isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
           }`}
         >
           {(layout?.leftDocks ?? []).map((col, colIdx) => (
@@ -3695,7 +3695,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
             aria-disabled={isTransformActive || undefined}
             onPointerDownCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
             onClickCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
-            className={isTransformActive ? 'cursor-not-allowed' : undefined}
+            className={isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : undefined}
           >
             <BottomDockView
               side="top"
@@ -3764,7 +3764,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
 
           {/* Floating Quick-Access Brush Panel (stays accessible in Focus Mode when keepQuickBrushPanel is on) */}
           <div
-            className={isTransformActive ? '[&_*]:cursor-not-allowed' : undefined}
+            className={isTransformActive ? '[&_*]:!cursor-not-allowed' : undefined}
             aria-disabled={isTransformActive || undefined}
             onPointerDownCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
             onClickCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
@@ -3787,7 +3787,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
             aria-disabled={isTransformActive || undefined}
             onPointerDownCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
             onClickCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
-            className={isTransformActive ? 'cursor-not-allowed' : undefined}
+            className={isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : undefined}
           >
             <BottomDockView
               bottomDock={layout.bottomDock}
@@ -3813,7 +3813,7 @@ export const DockWorkspace: React.FC<DockWorkspaceProps> = React.memo(({
           onPointerDownCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
           onClickCapture={isTransformActive ? handleTransformBlockedInteraction : undefined}
           className={`flex h-full shrink-0 gap-px relative z-20 has-[[data-dock-popover]]:z-[36] ${
-            isTransformActive ? 'cursor-not-allowed' : ''
+            isTransformActive ? 'cursor-not-allowed [&_*]:!cursor-not-allowed' : ''
           }`}
         >
           {/* Right-side New Column Drop Zone while HTML5-dragging */}
