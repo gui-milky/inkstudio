@@ -25,6 +25,7 @@ import {
   resolveUnlockedInsertionTarget,
 } from './layerTreeOps';
 import { LayerManagerContext } from './types';
+import { documentStoreActions, useDocumentStore } from '../../stores';
 import { t } from '../../i18n';
 
 export function useLayerCrud(ctx: LayerManagerContext) {
@@ -400,6 +401,12 @@ export function useLayerCrud(ctx: LayerManagerContext) {
       setActiveLayerId(res.nextActiveId);
       if (res.nextSelectedIds.length > 1) {
         setSelectedLayerIds(res.nextSelectedIds);
+      }
+      if (
+        useDocumentStore.getState().activeEditTarget === 'mask' &&
+        (res.nextActiveId !== beforeActiveLayerId || res.nextSelectedIds.length > 1)
+      ) {
+        documentStoreActions.setActiveEditTarget('layer');
       }
       const docId = activeSessionIdRef.current;
       if (docId) {

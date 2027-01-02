@@ -1147,7 +1147,7 @@ export function computeUngroupLayers(
   const ungroupedSet = new Set(ungroupedFolderIds);
 
   const firstRemovedIdx = layers.findIndex((l) => ungroupedSet.has(l.id));
-  const firstRemovedFolder = byId.get(ungroupedFolderIds[0]);
+  const firstRemovedFolder = firstRemovedIdx >= 0 ? layers[firstRemovedIdx] : undefined;
 
   const promotedLayerIds: string[] = [];
   const nextRaw: LayerItem[] = [];
@@ -1161,6 +1161,8 @@ export function computeUngroupLayers(
       nextRaw.push(layer);
     }
   }
+
+  if (nextRaw.length === 0) return null;
 
   const nextLayers = normalizeLayerTreeOrder(nextRaw);
 

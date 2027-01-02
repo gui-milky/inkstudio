@@ -1389,6 +1389,7 @@ export const JA_SETTINGS: TranslationDictionary = {
   'Deleted {count} layers': '{count}枚のレイヤーを削除しました',
   'Grouped layers into folder': 'レイヤーをフォルダーにまとめました',
   'Ungrouped folder': 'フォルダーを解除しました',
+  'Ungrouped {count} folders': '{count}個のフォルダーを解除しました',
   'Cannot modify this layer': 'このレイヤーは変更できません',
   'Cannot rename this layer': 'このレイヤーの名前は変更できません',
   'Cannot modify lock on this layer': 'このレイヤーのロック状態は変更できません',

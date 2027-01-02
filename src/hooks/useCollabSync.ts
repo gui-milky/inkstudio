@@ -29,6 +29,7 @@ import { ResizeCanvasOptions } from '../types/settings';
 import { RemoteTileBatchInfo, useMultiplayer } from './useMultiplayer';
 import {
   type ComputeUngroupLayersResult,
+  computeUngroupLayers,
   getDeleteLockReason,
   getEffectiveLockReason,
   getNextCollabLayerName,
@@ -45,6 +46,7 @@ import {
 } from '../utils/collabSyncUtils';
 import {
   canDeleteLayer,
+  canDeleteSingleLayer,
   canEditLayer,
   canMutateCanvas,
   canToggleLayerOwnerLock,
@@ -1727,9 +1729,18 @@ export function useCollabSync({
         return;
       }
 
+      const preview = computeUngroupLayers(
+        currentLayers,
+        selectedLayerIds,
+        activeLayerId,
+        targetFolderId
+      );
+      if (!preview) return;
+
       if (isSessionActive) {
-        for (const folder of unlockedFolders) {
-          const perm = canEditLayerById(folder.id);
+        for (const folderId of preview.ungroupedFolderIds) {
+          const folder = currentLayers.find((l) => l.id === folderId);
+          const perm = canDeleteSingleLayer(folder, mp.myPeer.id, mp.myRole);
           if (!perm.allowed) {
             showToast(
               perm.reason
@@ -1744,21 +1755,19 @@ export function useCollabSync({
       const res = ungroupSelectedLayers(targetFolderId);
       if (!res) return;
 
-      if (
-        useDocumentStore.getState().activeEditTarget === 'mask' &&
-        res.ungroupedFolderIds.includes(activeLayerId)
-      ) {
-        documentStoreActions.setActiveEditTarget('layer');
-      }
-      showToast(t('Ungrouped folder'));
+      showToast(
+        res.ungroupedFolderIds.length > 1
+          ? t('Ungrouped {count} folders', { count: res.ungroupedFolderIds.length })
+          : t('Ungrouped folder')
+      );
     },
     [
       ungroupSelectedLayers,
       isSessionActive,
+      mp.myPeer.id,
       mp.myRole,
       selectedLayerIds,
       activeLayerId,
-      canEditLayerById,
       showToast,
     ]
   );

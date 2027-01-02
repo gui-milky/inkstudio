@@ -402,5 +402,31 @@ describe('Multi-Layer Tree Selection and Batch Operations', () => {
       expect(promoted?.visible).toBe(false);
       expect(promoted?.opacity).toBe(0.4);
     });
+
+    it('refuses to ungroup when the sole remaining layer(s) are empty folders', () => {
+      const onlyEmpty: LayerItem[] = [makeLayer('empty', 'Empty', 'folder', null)];
+      expect(computeUngroupLayers(onlyEmpty, ['empty'], 'empty')).toBeNull();
+
+      const onlyTwoEmpty: LayerItem[] = [
+        makeLayer('e1', 'Empty 1', 'folder', null),
+        makeLayer('e2', 'Empty 2', 'folder', null),
+      ];
+      expect(computeUngroupLayers(onlyTwoEmpty, ['e1', 'e2'], 'e1')).toBeNull();
+    });
+
+    it('uses stack order (topmost removed folder) for empty-folder fallback regardless of selection order', () => {
+      const tree: LayerItem[] = [
+        makeLayer('outerTop', 'Outer Top', 'folder', null),
+        makeLayer('emptyTop', 'Empty Top', 'folder', 'outerTop'),
+        makeLayer('outerBottom', 'Outer Bottom', 'folder', null),
+        makeLayer('emptyBottom', 'Empty Bottom', 'folder', 'outerBottom'),
+        makeLayer('bg', 'Background'),
+      ];
+
+      const res = computeUngroupLayers(tree, ['emptyBottom', 'emptyTop'], 'emptyBottom');
+      expect(res).not.toBeNull();
+      expect(res?.nextActiveId).toBe('outerTop');
+      expect(res?.nextSelectedIds).toEqual(['outerTop']);
+    });
   });
 });

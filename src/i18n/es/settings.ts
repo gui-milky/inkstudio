@@ -1392,6 +1392,7 @@ export const ES_SETTINGS: TranslationDictionary = {
   'Deleted {count} layers': 'Se eliminaron {count} capas',
   'Grouped layers into folder': 'Capas agrupadas en una carpeta',
   'Ungrouped folder': 'Carpeta desagrupada',
+  'Ungrouped {count} folders': 'Se desagruparon {count} carpetas',
   'Cannot modify this layer': 'No se puede modificar esta capa',
   'Cannot rename this layer': 'No se puede cambiar el nombre de esta capa',
   'Cannot modify lock on this layer': 'No se puede modificar el bloqueo de esta capa',
