@@ -10,11 +10,13 @@ import {
   updateNativeLayer,
 } from '../../utils/nativeEngineBridge';
 import {
+  ComputeUngroupLayersResult,
   computeBatchDeleteLayers,
   computeBatchReorderLayers,
   computeGroupLayers,
   computeMoveLayerStep,
   computeMoveLayerToFolder,
+  computeUngroupLayers,
   createLayerTreeSnapshotDelta,
   isLayerEffectivelyLocked,
   layerHasMask,
@@ -373,6 +375,53 @@ export function useLayerCrud(ctx: LayerManagerContext) {
     }
   }, [activeLayerIdRef, activeSessionIdRef, layersRef, selectedLayerIdsRef, setActiveLayerId, setLayers]);
 
+  const ungroupSelectedLayers = useCallback(
+    (targetFolderId?: string): ComputeUngroupLayersResult | null => {
+      const prev = layersRef.current;
+      const beforeActiveLayerId = activeLayerIdRef.current;
+      const res = computeUngroupLayers(
+        prev,
+        selectedLayerIdsRef.current,
+        beforeActiveLayerId,
+        targetFolderId
+      );
+      if (!res) return null;
+
+      for (const removedId of res.ungroupedFolderIds) {
+        const timer = thumbDebounceTimersRef.current.get(removedId);
+        if (timer) {
+          clearTimeout(timer);
+          thumbDebounceTimersRef.current.delete(removedId);
+        }
+      }
+
+      layersRef.current = res.nextLayers;
+      setLayers(res.nextLayers);
+      setActiveLayerId(res.nextActiveId);
+      if (res.nextSelectedIds.length > 1) {
+        setSelectedLayerIds(res.nextSelectedIds);
+      }
+      const docId = activeSessionIdRef.current;
+      if (docId) {
+        void syncNativeLayers(docId, res.nextLayers, res.nextActiveId, {
+          recordHistory: true,
+          historyLabel: t('Ungroup Layers'),
+        }).catch(() => {});
+      }
+      return res;
+    },
+    [
+      activeLayerIdRef,
+      activeSessionIdRef,
+      layersRef,
+      selectedLayerIdsRef,
+      setActiveLayerId,
+      setLayers,
+      setSelectedLayerIds,
+      thumbDebounceTimersRef,
+    ]
+  );
+
   const renameLayer = useCallback(
     (id: string, newName: string) => {
       const trimmed = newName.trim();
@@ -550,6 +599,7 @@ export function useLayerCrud(ctx: LayerManagerContext) {
     deleteLayer,
     deleteSelectedLayers,
     groupSelectedLayers,
+    ungroupSelectedLayers,
     renameLayer,
     moveLayer,
     moveLayerToFolder,

@@ -221,6 +221,7 @@ export const JA_LAYERS: TranslationDictionary = {
   'Layer Styles...': 'レイヤースタイル...',
   'Merge Folder': 'フォルダーを結合',
   'Group (Ctrl+G)': 'フォルダーにまとめる (Ctrl+G)',
+  'Ungroup (Ctrl+Shift+G)': 'フォルダーを解除 (Ctrl+Shift+G)',
 
   // Layer Organization Color Labels (layerOrganization.ts)
   'Red': '赤',
@@ -763,6 +764,7 @@ export const JA_LAYERS: TranslationDictionary = {
   'Duplicate Layer': 'レイヤーを複製',
   'Delete {count} Layers': '{count}枚のレイヤーを削除',
   'Group Layers': 'フォルダーにまとめる',
+  'Ungroup Layers': 'フォルダーを解除',
   'Rename Layer': 'レイヤー名を変更',
   'Reorder Layer': 'レイヤー順を変更',
   'Move Layer to Folder': 'レイヤーをフォルダーへ移動',

@@ -65,6 +65,8 @@ import {
   isLayerEffectivelyLocked,
   isLayerProtectedFromDelete,
   isMaskEditTargetActive,
+  isRegularFolderLayer,
+  isUngroupableFolder,
   normalizeLayerTreeOrder,
   resolveLayerDropTarget,
 } from '../hooks/layerManager/layerTreeOps';
@@ -204,6 +206,7 @@ export interface RightSidebarProps {
   onSelectLayer: (id: string) => void;
   onToggleLayerSelection?: (id: string, isShift: boolean, isCtrl: boolean) => void;
   onGroupSelectedLayers?: () => void;
+  onUngroupLayers?: (folderId?: string) => void;
   onMakeCelFromLayers?: () => void;
   onCopyLayers?: () => void;
   onPasteLayers?: () => void;
@@ -446,6 +449,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
   onSelectLayer,
   onToggleLayerSelection,
   onGroupSelectedLayers,
+  onUngroupLayers,
   onMakeCelFromLayers,
   onCopyLayers,
   onPasteLayers,
@@ -3496,6 +3500,12 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
             contextDeleteTargets,
             targetLayer.id
           );
+          const hasRegularFolderInContext = contextDeleteTargets.some((id) =>
+            isRegularFolderLayer(layers.find((l) => l.id === id))
+          );
+          const isContextUngroupLocked =
+            hasRegularFolderInContext &&
+            !contextDeleteTargets.some((id) => isUngroupableFolder(layers, id));
 
           const isSelectionFromLayerOpen = activeContextSubmenu === 'selection-from-layer';
           const selectionFromLayerTrigger = onSelectLayerPixels ? (
@@ -3937,6 +3947,27 @@ export const RightSidebar: React.FC<RightSidebarProps> = React.memo(({
                   className="w-full text-left px-2.5 py-1 rounded-ui-xs hover:bg-ui-control-hover cursor-pointer"
                 >
                   {t('Group (Ctrl+G)')}
+                </button>
+              )}
+
+              {onUngroupLayers && hasRegularFolderInContext && (
+                <button
+                  type="button"
+                  data-testid="context-menu-ungroup"
+                  disabled={isContextUngroupLocked}
+                  title={isContextUngroupLocked ? t('Group is locked') : undefined}
+                  onClick={() => {
+                    if (isContextUngroupLocked) return;
+                    onUngroupLayers(isMultiSelection ? undefined : targetLayer.id);
+                    setContextMenu(null);
+                  }}
+                  className={`w-full text-left px-2.5 py-1 rounded-ui-xs ${
+                    isContextUngroupLocked
+                      ? 'text-ui-disabled cursor-not-allowed'
+                      : 'hover:bg-ui-control-hover cursor-pointer'
+                  }`}
+                >
+                  {t('Ungroup (Ctrl+Shift+G)')}
                 </button>
               )}
 

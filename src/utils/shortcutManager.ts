@@ -772,6 +772,13 @@ export const DEFAULT_COMMANDS: readonly CommandDefinition[] = [
     defaultShortcut: 'Ctrl+G',
   },
   {
+    id: 'layer.ungroup',
+    label: 'Ungroup Layers',
+    description: 'Move layers out of the selected folder and remove the folder',
+    category: 'Layer',
+    defaultShortcut: 'Ctrl+Shift+G',
+  },
+  {
     id: 'layer.mergeDown',
     label: 'Merge with Layer Below',
     description: 'Merge the selected layers, or the active layer into the raster layer below it',

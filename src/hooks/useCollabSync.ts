@@ -28,11 +28,14 @@ import { PerspectiveRuler, StraightRuler } from '../types/perspective';
 import { ResizeCanvasOptions } from '../types/settings';
 import { RemoteTileBatchInfo, useMultiplayer } from './useMultiplayer';
 import {
+  type ComputeUngroupLayersResult,
   getDeleteLockReason,
   getEffectiveLockReason,
   getNextCollabLayerName,
   isLayerMaskDisabled,
   isMaskEditTargetActive,
+  isRegularFolderLayer,
+  isUngroupableFolder,
 } from './useLayerManager';
 import { multiplayerService } from '../services/multiplayerService';
 import {
@@ -174,6 +177,7 @@ export interface UseCollabSyncParams {
   ) => void;
   deleteSelectedLayers: () => void;
   groupSelectedLayers: () => void;
+  ungroupSelectedLayers?: (targetFolderId?: string) => ComputeUngroupLayersResult | null;
   syncRemoteDocument: (
     layers: Array<LayerItem | WireLayerItem>,
     assignedLayerId?: string,
@@ -234,6 +238,7 @@ export function useCollabSync({
   applyRemoteMaskData,
   deleteSelectedLayers,
   groupSelectedLayers,
+  ungroupSelectedLayers,
   syncRemoteDocument,
   resizeCanvas,
   renameLayer,
@@ -1694,6 +1699,70 @@ export function useCollabSync({
     showToast(t('Grouped layers into folder'));
   }, [isSessionActive, mp.myRole, groupSelectedLayers, showToast]);
 
+  const handleUngroupSelectedLayers = useCallback(
+    (targetFolderId?: string) => {
+      if (!ungroupSelectedLayers) return;
+      if (isSessionActive && !canMutateCanvas(mp.myRole)) {
+        showToast(t('Viewers have read-only access'));
+        return;
+      }
+      const currentLayers = layersRef.current;
+      const rawTargets = targetFolderId
+        ? [targetFolderId]
+        : selectedLayerIds.length > 0
+          ? selectedLayerIds
+          : activeLayerId
+            ? [activeLayerId]
+            : [];
+      const regularFolders = rawTargets
+        .map((id) => currentLayers.find((l) => l.id === id))
+        .filter((l): l is LayerItem => isRegularFolderLayer(l));
+      if (regularFolders.length === 0) return;
+
+      const unlockedFolders = regularFolders.filter((f) =>
+        isUngroupableFolder(currentLayers, f.id)
+      );
+      if (unlockedFolders.length === 0) {
+        showToast(t('Group is locked'));
+        return;
+      }
+
+      if (isSessionActive) {
+        for (const folder of unlockedFolders) {
+          const perm = canEditLayerById(folder.id);
+          if (!perm.allowed) {
+            showToast(
+              perm.reason
+                ? localizeCollabMessage(perm.reason)
+                : t('Cannot modify this layer')
+            );
+            return;
+          }
+        }
+      }
+
+      const res = ungroupSelectedLayers(targetFolderId);
+      if (!res) return;
+
+      if (
+        useDocumentStore.getState().activeEditTarget === 'mask' &&
+        res.ungroupedFolderIds.includes(activeLayerId)
+      ) {
+        documentStoreActions.setActiveEditTarget('layer');
+      }
+      showToast(t('Ungrouped folder'));
+    },
+    [
+      ungroupSelectedLayers,
+      isSessionActive,
+      mp.myRole,
+      selectedLayerIds,
+      activeLayerId,
+      canEditLayerById,
+      showToast,
+    ]
+  );
+
   const handleToggleVisibility = useCallback(
     (id: string) => {
       if (isSessionActive) {
@@ -1869,6 +1938,7 @@ export function useCollabSync({
     handleDeleteLayer,
     handleDeleteSelectedLayers,
     handleGroupSelectedLayers,
+    handleUngroupSelectedLayers,
     handleToggleVisibility,
     handleSetOpacity,
     handleRenameLayer,
