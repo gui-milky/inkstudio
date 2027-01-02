@@ -170,6 +170,40 @@
     out.b = linearToSrgb255(mb + state[offset + 11]);
     return out;
   }
+  function liftPigmentMix(
+    out,
+    r1,
+    g1,
+    b1,
+    r2,
+    g2,
+    b2,
+    t
+  ) {
+    const lr1 = srgbToLinear(r1);
+    const lg1 = srgbToLinear(g1);
+    const lb1 = srgbToLinear(b1);
+    const lr2 = srgbToLinear(r2);
+    const lg2 = srgbToLinear(g2);
+    const lb2 = srgbToLinear(b2);
+    const lum1 = 0.2126 * lr1 + 0.7152 * lg1 + 0.0722 * lb1;
+    const lum2 = 0.2126 * lr2 + 0.7152 * lg2 + 0.0722 * lb2;
+    let r = srgbToLinear(out.r);
+    let g = srgbToLinear(out.g);
+    let b = srgbToLinear(out.b);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const root = Math.sqrt(lum1) * (1 - t) + Math.sqrt(lum2) * t;
+    const add = Math.max(0, root * root - lum) * MIX_LIFT * 0.5;
+    const gain = (lum + add + 1e-3) / (lum + 1e-3);
+    const tint = add / (lum1 * (1 - t) + lum2 * t + 1e-3);
+    r = r * gain + (lr1 * (1 - t) + lr2 * t) * tint;
+    g = g * gain + (lg1 * (1 - t) + lg2 * t) * tint;
+    b = b * gain + (lb1 * (1 - t) + lb2 * t) * tint;
+    const peak = Math.max(r, g, b, 1);
+    out.r = linearToSrgb255(r / peak);
+    out.g = linearToSrgb255(g / peak);
+    out.b = linearToSrgb255(b / peak);
+  }
   function pigmentMixRgbOut(r1, g1, b1, r2, g2, b2, weight2, pigmentStrength, out) {
     const t = weight2 <= 0 ? 0 : weight2 >= 1 ? 1 : weight2;
     if (t <= 1e-4) {
@@ -204,6 +238,10 @@
       _zMix[i] = invT * _z1[i] + t * _z2[i];
     }
     spectralStateToSrgbOut(_zMix, 0, out);
+    liftPigmentMix(out, r1, g1, b1, r2, g2, b2, t);
+    out.r = clamp255(Math.min(Math.max(out.r, Math.min(r1, r2)), Math.max(r1, r2)));
+    out.g = clamp255(Math.min(Math.max(out.g, Math.min(g1, g2)), Math.max(g1, g2)));
+    out.b = clamp255(Math.min(Math.max(out.b, Math.min(b1, b2)), Math.max(b1, b2)));
     const effStrength = strength;
     if (effStrength >= 0.995) {
       return out;
@@ -213,10 +251,11 @@
     out.b = clamp255(linB + (out.b - linB) * effStrength);
     return out;
   }
-  var SPECTRAL_STATE_SIZE, INV_255, SAUNDERSON_K1, SAUNDERSON_INV_ONE_MINUS_K1, SAUNDERSON_K2, SAUNDERSON_ONE_MINUS_K2, REFL_FLOOR, REFL_SPAN, INV_REFL_SPAN, REFL_CLAMP_MIN, REFL_CLAMP_MAX, SCATTER_BASE, SCATTER_LUM, SCATTER_MAX, SCATTER_WHITE, W_R, W_G, W_B, B_R, B_G, B_B, B_C, B_M, B_Y, SRGB_TO_LINEAR_LUT, LIN_TO_SRGB_SIZE, LIN_TO_SRGB_LUT, ENC_CACHE_SIZE, ENC_CACHE_MASK, _encCacheKeys, _encCacheVals, _z1, _z2, _zMix;
+  var SPECTRAL_STATE_SIZE, MIX_LIFT, INV_255, SAUNDERSON_K1, SAUNDERSON_INV_ONE_MINUS_K1, SAUNDERSON_K2, SAUNDERSON_ONE_MINUS_K2, REFL_FLOOR, REFL_SPAN, INV_REFL_SPAN, REFL_CLAMP_MIN, REFL_CLAMP_MAX, SCATTER_BASE, SCATTER_LUM, SCATTER_MAX, SCATTER_WHITE, W_R, W_G, W_B, B_R, B_G, B_B, B_C, B_M, B_Y, SRGB_TO_LINEAR_LUT, LIN_TO_SRGB_SIZE, LIN_TO_SRGB_LUT, ENC_CACHE_SIZE, ENC_CACHE_MASK, _encCacheKeys, _encCacheVals, _z1, _z2, _zMix;
   var init_pm = __esm({
     "../../Users/maria/AppData/Local/Temp/claude/s/655600544539/scratchpad/tools/pm.ts"() {
       SPECTRAL_STATE_SIZE = 12;
+      MIX_LIFT = 0.45;
       INV_255 = 1 / 255;
       SAUNDERSON_K1 = 52e-4;
       SAUNDERSON_INV_ONE_MINUS_K1 = 1 / (1 - SAUNDERSON_K1);
@@ -302,10 +341,9 @@
           sum[2] += s.px[i + 2];
           n++;
           const edge = Math.min(1, (1 - Math.sqrt(d)) * 4);
-          mix(s.mode, s.px, i, load, strength * edge * bristleAt(oy * dx - ox * dy), out);
-          s.px[i] = out[0];
-          s.px[i + 1] = out[1];
-          s.px[i + 2] = out[2];
+          mix(s.mode, s.px, i, load, strength * bristleAt(oy * dx - ox * dy), out);
+          // The soft edge is coverage, not thinned paint, so it doesn't mix as pigment.
+          for (let k = 0; k < 3; k++) s.px[i + k] += (out[k] - s.px[i + k]) * edge;
         }
         if (n && pickup) {
           mix(s.mode, load, 0, sum.map((v) => v / n), pickup, out);

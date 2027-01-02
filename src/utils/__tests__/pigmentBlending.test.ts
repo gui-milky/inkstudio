@@ -39,6 +39,20 @@ describe('Physical Kubelka-Munk Pigment Blending Engine', () => {
     }
   });
 
+  it('keeps every channel between the two paints, so soft edges of red do not fringe', () => {
+    const red = { r: 210, g: 31, b: 43 };
+    const others = [{ r: 18, g: 56, b: 200 }, { r: 255, g: 212, b: 0 }, { r: 255, g: 255, b: 255 }];
+    for (const other of others) {
+      for (let k = 0; k <= 20; k++) {
+        const m = mixSubtractivePigments(red, other, k / 20);
+        for (const ch of ['r', 'g', 'b'] as const) {
+          expect(m[ch]).toBeGreaterThanOrEqual(Math.min(red[ch], other[ch]));
+          expect(m[ch]).toBeLessThanOrEqual(Math.max(red[ch], other[ch]));
+        }
+      }
+    }
+  });
+
   it('dilutes dark pigments over white into luminous cerulean, rose-magenta, turquoise, royal blue & violet', () => {
     const white = { r: 255, g: 255, b: 255 };
 

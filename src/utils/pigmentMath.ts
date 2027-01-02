@@ -397,6 +397,10 @@ export function pigmentMixRgbOut(
   }
   spectralStateToSrgbOut(_zMix, 0, out);
   liftPigmentMix(out, r1, g1, b1, r2, g2, b2, t);
+  // Kept within the range of the two paints, see `mix_pigments_srgb` in `pigment.rs`
+  out.r = clamp255(Math.min(Math.max(out.r, Math.min(r1, r2)), Math.max(r1, r2)));
+  out.g = clamp255(Math.min(Math.max(out.g, Math.min(g1, g2)), Math.max(g1, g2)));
+  out.b = clamp255(Math.min(Math.max(out.b, Math.min(b1, b2)), Math.max(b1, b2)));
 
   const effStrength = strength;
   if (effStrength >= 0.995) {

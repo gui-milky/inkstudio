@@ -311,7 +311,10 @@ pub fn mix_pigments_srgb(c1: [f32; 3], c2: [f32; 3], t: f32, strength: f32) -> [
         mixed[i] = st1[i] * w1 + st2[i] * f;
     }
     let km_lin = spectral_state_to_srgb(&mixed).map(srgb_to_linear);
-    let km_srgb = lift_pigment_mix(km_lin, c1.map(srgb_to_linear), c2.map(srgb_to_linear), f).map(linear_to_srgb);
+    let lifted = lift_pigment_mix(km_lin, c1.map(srgb_to_linear), c2.map(srgb_to_linear), f).map(linear_to_srgb);
+    // A mix never leaves the range of its two paints. Without this a soft edge of red over blue dips
+    // to zero green and overshoots in blue, which shows as a dark or neon line around the stroke.
+    let km_srgb: [f32; 3] = std::array::from_fn(|i| lifted[i].max(c1[i].min(c2[i])).min(c1[i].max(c2[i])));
 
     // One continuous model for every pair (no separate gray/sRGB path, see `SCATTER_FLOOR`)
     if s >= 0.995 {
@@ -616,7 +619,8 @@ fn mix_pigments_srgb(c1: vec3<f32>, c2: vec3<f32>, t: f32, strength: f32) -> vec
     let res1 = l1 - b1;
     let res2 = l2 - b2;
     let km = clamp(m_base + res1 * inv_t + res2 * ct, vec3<f32>(0.0), vec3<f32>(1.0));
-    let pig = lin_to_srgb(km_lift_mix(km, l1, l2, ct));
+    // Kept within the range of the two paints, see `mix_pigments_srgb` in Rust.
+    let pig = clamp(lin_to_srgb(km_lift_mix(km, l1, l2, ct)), min(c1, c2), max(c1, c2));
     return mix(lin, pig, s);
 }
 

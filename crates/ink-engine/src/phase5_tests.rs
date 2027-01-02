@@ -468,6 +468,18 @@ fn test_p5_pigment_mixing_is_continuous_stable_and_black_tints_realistically() {
         }
     }
 
+    // Soft edges don't fringe: every channel of a mix stays between its two paints
+    let (red, blue, yellow) = ([0.82, 0.12, 0.17], [0.07, 0.22, 0.78], [1.0, 0.83, 0.0]);
+    for (a, b) in [(red, blue), (red, yellow), (red, white), (red, [0.0, 0.5, 0.3]), (blue, yellow)] {
+        for k in 0..=20 {
+            let m = mix_pigments_srgb(a, b, k as f32 / 20.0, 1.0);
+            for ch in 0..3 {
+                let (lo, hi) = (a[ch].min(b[ch]), a[ch].max(b[ch]));
+                assert!(m[ch] >= lo - 1e-4 && m[ch] <= hi + 1e-4, "{a:?} + {b:?} fringes at {k}/20: {m:?}");
+            }
+        }
+    }
+
     // 4. Inverse KM is precise even for near-black reflectance
     for r in [0.0004f32, 0.001, 0.01, 0.2, 0.9] {
         let ks = (1.0 - r) * (1.0 - r) / (2.0 * r);
