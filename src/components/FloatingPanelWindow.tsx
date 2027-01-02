@@ -247,18 +247,29 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
       return null;
     }
 
+    const isFloatingTitleDragTarget = (target: EventTarget | null): boolean => {
+      if (!target || typeof (target as HTMLElement).closest !== 'function') return false;
+      const el = target as HTMLElement;
+      if (!el.closest('[data-chrome-floating-header="true"]')) return false;
+      if (el.closest('button')) return false;
+      return true;
+    };
+
     const floatingContent = (
       <div
         data-testid={`floating-panel-${activePanelId}`}
         data-floating-id={panel.id}
         data-chrome-floating="true"
+        data-transform-locked={isTransformActive ? 'true' : undefined}
         data-collapsed={String(panel.collapsed)}
         role="region"
         aria-label={t('{title} Floating Panel', { title: td(activeMeta.title) })}
-        aria-disabled={isTransformActive || undefined}
         onPointerDownCapture={
           isTransformActive
             ? (e) => {
+                if (!lockMove && isFloatingTitleDragTarget(e.target)) {
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 onTransformBlocked?.();
@@ -268,6 +279,9 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
         onClickCapture={
           isTransformActive
             ? (e) => {
+                if (!lockMove && isFloatingTitleDragTarget(e.target)) {
+                  return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 onTransformBlocked?.();
@@ -287,8 +301,6 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           zIndex,
         }}
         className={`pointer-events-auto flex flex-col select-none rounded-ui-md bg-ui-floating text-ui-primary transition-[shadow,opacity] ${
-          isTransformActive ? 'opacity-45 cursor-not-allowed ' : ''
-        }${
           isMergeTabTarget
             ? 'border border-ui-accent ring-1 ring-ui-accent-border shadow-ui-popover'
             : isDragging && isDockTargetActive
@@ -313,6 +325,12 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           }}
           onDoubleClick={(e) => {
             if ((e.target as HTMLElement)?.closest?.('button')) return;
+            if (isTransformActive) {
+              e.preventDefault();
+              e.stopPropagation();
+              onTransformBlocked?.();
+              return;
+            }
             workspaceStoreActions.toggleFloatingCollapsed(panel.id);
           }}
           title={
@@ -321,14 +339,20 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               : t('Drag to move or dock — Double-click to collapse/expand')
           }
           className={`h-7 ${isTiny ? 'px-0.5' : 'px-1.5'} flex items-center justify-between gap-1 shrink-0 bg-ui-header ${
-            lockMove ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'
+            lockMove
+              ? isTransformActive
+                ? 'cursor-not-allowed'
+                : 'cursor-default'
+              : 'cursor-grab active:cursor-grabbing'
           } ${
             panel.collapsed ? 'rounded-ui-md' : 'rounded-t-ui-md border-b border-ui-subtle'
           }`}
         >
           {/* Left: Options Menu Trigger (hamburger icon) */}
           <div
-            className="flex items-center shrink-0"
+            className={`flex items-center shrink-0 ${
+              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button
@@ -416,7 +440,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
                           : 'px-1.5 shrink-0'
                         : 'w-6 px-0 justify-center shrink-0'
                     } rounded-ui-xs flex items-center gap-1 text-[10.5px] transition-colors ${
-                      lockMove ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
+                      isTransformActive
+                        ? 'cursor-not-allowed'
+                        : lockMove
+                          ? 'cursor-pointer'
+                          : 'cursor-grab active:cursor-grabbing'
                     } ${
                       isActive
                         ? 'bg-ui-control/90 text-ui-primary font-medium'
@@ -449,7 +477,9 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
 
           {/* Upper-Right Corner: Pin (Reattach), Minus (Collapse/Hide), Close (X) */}
           <div
-            className="flex items-center gap-0.5 shrink-0"
+            className={`flex items-center gap-0.5 shrink-0 ${
+              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+            }`}
             onPointerDown={(e) => e.stopPropagation()}
           >
             {!isNarrow && (
@@ -502,7 +532,10 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
         {!panel.collapsed && (
           <div
             data-testid={`floating-panel-body-${activePanelId}`}
-            className="flex-1 min-h-0 overflow-hidden flex flex-col rounded-b-ui-md bg-ui-panel"
+            aria-disabled={isTransformActive || undefined}
+            className={`flex-1 min-h-0 overflow-hidden flex flex-col rounded-b-ui-md bg-ui-panel ${
+              isTransformActive ? 'cursor-not-allowed [&_*]:cursor-not-allowed' : ''
+            }`}
           >
             {renderPanelBody(activePanelId, panel.width, bodyHeight)}
           </div>
@@ -514,7 +547,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           onPointerDown={(e) => handleStartResize(e, 'right')}
           title={lockWidth ? t('Width locked') : t('Drag to resize width')}
           className={`absolute top-1 bottom-2 -right-[3px] w-[6px] z-20 ${
-            lockWidth ? 'cursor-default pointer-events-none' : 'cursor-ew-resize'
+            lockWidth
+              ? 'cursor-default pointer-events-none'
+              : isTransformActive
+                ? 'cursor-not-allowed'
+                : 'cursor-ew-resize'
           }`}
         />
         <div
@@ -522,7 +559,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
           onPointerDown={(e) => handleStartResize(e, 'left')}
           title={lockWidth ? t('Width locked') : t('Drag to resize width')}
           className={`absolute top-1 bottom-2 -left-[3px] w-[6px] z-20 ${
-            lockWidth ? 'cursor-default pointer-events-none' : 'cursor-ew-resize'
+            lockWidth
+              ? 'cursor-default pointer-events-none'
+              : isTransformActive
+                ? 'cursor-not-allowed'
+                : 'cursor-ew-resize'
           }`}
         />
         {!panel.collapsed && (
@@ -532,7 +573,11 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               onPointerDown={(e) => handleStartResize(e, 'bottom')}
               title={lockHeight ? t('Height locked') : t('Drag to resize height')}
               className={`absolute -bottom-[3px] left-2 right-2 h-[6px] z-20 ${
-                lockHeight ? 'cursor-default pointer-events-none' : 'cursor-ns-resize'
+                lockHeight
+                  ? 'cursor-default pointer-events-none'
+                  : isTransformActive
+                    ? 'cursor-not-allowed'
+                    : 'cursor-ns-resize'
               }`}
             />
             <div
@@ -549,11 +594,13 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               className={`absolute -bottom-[2px] -left-[2px] w-3 h-3 z-30 ${
                 lockWidth && lockHeight
                   ? 'cursor-default pointer-events-none'
-                  : lockWidth
-                    ? 'cursor-ns-resize'
-                    : lockHeight
-                      ? 'cursor-ew-resize'
-                      : 'cursor-nesw-resize'
+                  : isTransformActive
+                    ? 'cursor-not-allowed'
+                    : lockWidth
+                      ? 'cursor-ns-resize'
+                      : lockHeight
+                        ? 'cursor-ew-resize'
+                        : 'cursor-nesw-resize'
               }`}
             />
             <div
@@ -570,11 +617,13 @@ export const FloatingPanelWindow: React.FC<FloatingPanelWindowProps> = React.mem
               className={`absolute bottom-0.5 right-0.5 w-3 h-3 transition-opacity z-30 ${
                 lockWidth && lockHeight
                   ? 'cursor-default pointer-events-none opacity-15'
-                  : lockWidth
-                    ? 'cursor-ns-resize opacity-35 hover:opacity-80'
-                    : lockHeight
-                      ? 'cursor-ew-resize opacity-35 hover:opacity-80'
-                      : 'cursor-nwse-resize opacity-35 hover:opacity-80'
+                  : isTransformActive
+                    ? 'cursor-not-allowed opacity-35'
+                    : lockWidth
+                      ? 'cursor-ns-resize opacity-35 hover:opacity-80'
+                      : lockHeight
+                        ? 'cursor-ew-resize opacity-35 hover:opacity-80'
+                        : 'cursor-nwse-resize opacity-35 hover:opacity-80'
               }`}
               style={{
                 background:

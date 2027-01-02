@@ -3,7 +3,16 @@ import { createRoot, Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GlobalShortcutListener } from '../../components/GlobalShortcutListener';
 import { ToolOptionsBar } from '../../components/ToolOptionsBar';
-import { toolStoreActions, useToolStore, uiStoreActions, useUiStore } from '../../stores';
+import { Header } from '../../components/Header';
+import { FloatingPanelWindow } from '../../components/FloatingPanelWindow';
+import {
+  toolStoreActions,
+  useToolStore,
+  uiStoreActions,
+  useUiStore,
+  workspaceStoreActions,
+} from '../../stores';
+import type { FloatingPanelState } from '../../types/workspace';
 import { shortcutManager } from '../shortcutManager';
 import type { CanvasSelection, TransformSession } from '../../types/editor';
 
@@ -104,6 +113,26 @@ class TestElement extends EventTarget {
       if (hit) return hit;
     }
     return null;
+  }
+  closest(selector: string): TestElement | null {
+    const attrMatch = /^\[([^=\]]+)="([^"]*)"\]$/.exec(selector.trim());
+    let cur: TestElement | null = this;
+    while (cur) {
+      if (attrMatch) {
+        if (cur.getAttribute(attrMatch[1]) === attrMatch[2]) return cur;
+      } else if (cur.tagName.toLowerCase() === selector.trim().toLowerCase()) {
+        return cur;
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  }
+  hasClassInSubtree(token: string): boolean {
+    if (this.className.split(/\s+/).includes(token)) return true;
+    for (const child of this.children) {
+      if (child.hasClassInSubtree(token)) return true;
+    }
+    return false;
   }
   getBoundingClientRect() {
     return {
@@ -537,5 +566,157 @@ describe('Backspace layer-clear & modal Transform lock', () => {
 
     expect(onApply).toHaveBeenCalledTimes(1);
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('Header keeps transform lock active without opacity-45 dimming', () => {
+    const onTransformBlocked = vi.fn();
+
+    act(() => {
+      root = createRoot(dom.container as unknown as Element);
+      root.render(
+        <Header
+          canUndo={false}
+          canRedo={false}
+          onUndo={() => {}}
+          onRedo={() => {}}
+          zoom={1}
+          onZoomIn={() => {}}
+          onZoomOut={() => {}}
+          onResetZoom={() => {}}
+          rotation={0}
+          onResetRotation={() => {}}
+          flipX={false}
+          flipY={false}
+          onToggleFlipHorizontal={() => {}}
+          onToggleFlipVertical={() => {}}
+          onResetViewFlip={() => {}}
+          dimensions={{ width: 800, height: 600, dpi: 300 }}
+          colorMode="color"
+          menuSections={[]}
+          hasOpenDocument={true}
+          isTransformActive={true}
+          onTransformBlocked={onTransformBlocked}
+        />
+      );
+    });
+
+    const headerEl = dom.container.children[0];
+    expect(headerEl.getAttribute('data-transform-locked')).toBe('true');
+    expect(headerEl.hasClassInSubtree('opacity-45')).toBe(false);
+
+    const rightBtns = dom.container.findByTestId('header-right-buttons');
+    expect(rightBtns).not.toBeNull();
+    expect(rightBtns!.className).toContain('cursor-not-allowed');
+
+    act(() => {
+      rightBtns!.click();
+    });
+
+    expect(onTransformBlocked).toHaveBeenCalledTimes(1);
+  });
+
+  it('FloatingPanelWindow allows title-bar drag during Transform without opacity-45 while keeping body, buttons, double-click, and resize locked', () => {
+    const onTransformBlocked = vi.fn();
+    const onStartHeaderDrag = vi.fn();
+    const onStartTabDrag = vi.fn();
+    const toggleCollapsedSpy = vi
+      .spyOn(workspaceStoreActions, 'toggleFloatingCollapsed')
+      .mockImplementation(() => {});
+
+    const panel: FloatingPanelState = {
+      id: 'float-history-1',
+      panelIds: ['history'],
+      activePanelId: 'history',
+      x: 120,
+      y: 80,
+      width: 240,
+      height: 300,
+      collapsed: false,
+      zIndex: 1,
+    };
+
+    try {
+      act(() => {
+        root = createRoot(dom.container as unknown as Element);
+        root.render(
+          <FloatingPanelWindow
+            panel={panel}
+            isDragging={false}
+            isDockTargetActive={false}
+            isMergeTabTarget={false}
+            renderPanelIcon={() => null}
+            renderPanelBody={() => <button type="button" data-testid="history-step-btn">Step 1</button>}
+            onStartHeaderDrag={onStartHeaderDrag}
+            onStartTabDrag={onStartTabDrag}
+            isTransformActive={true}
+            onTransformBlocked={onTransformBlocked}
+          />
+        );
+      });
+
+      const floatingEl = dom.doc.body.findByTestId('floating-panel-history');
+      expect(floatingEl).not.toBeNull();
+      expect(floatingEl!.getAttribute('data-transform-locked')).toBe('true');
+      expect(floatingEl!.hasClassInSubtree('opacity-45')).toBe(false);
+
+      const headerEl = dom.doc.body.findByTestId('floating-header-history');
+      expect(headerEl).not.toBeNull();
+      expect(headerEl!.className).toContain('cursor-grab');
+
+      // Dragging the title bar surface is allowed and does not fire onTransformBlocked
+      act(() => {
+        const pd = new Event('pointerdown', { bubbles: true, cancelable: true }) as Event &
+          Record<string, unknown>;
+        pd.button = 0;
+        Object.defineProperty(pd, 'target', { value: headerEl, configurable: true });
+        headerEl!.dispatchEvent(pd);
+        headerEl!.click();
+      });
+
+      expect(onStartHeaderDrag).toHaveBeenCalledTimes(1);
+      expect(onTransformBlocked).not.toHaveBeenCalled();
+
+      // Double-clicking the title bar stays blocked (does not collapse)
+      act(() => {
+        const dbl = new Event('dblclick', { bubbles: true, cancelable: true });
+        Object.defineProperty(dbl, 'target', { value: headerEl, configurable: true });
+        headerEl!.dispatchEvent(dbl);
+      });
+      expect(toggleCollapsedSpy).not.toHaveBeenCalled();
+      expect(onTransformBlocked).toHaveBeenCalledTimes(1);
+
+      // Clicking inside the panel body is blocked
+      const bodyBtn = dom.doc.body.findByTestId('history-step-btn');
+      expect(bodyBtn).not.toBeNull();
+      const bodyEl = dom.doc.body.findByTestId('floating-panel-body-history');
+      expect(bodyEl!.className).toContain('cursor-not-allowed');
+      act(() => {
+        bodyBtn!.click();
+      });
+      expect(onTransformBlocked).toHaveBeenCalledTimes(2);
+
+      // Title-bar buttons (e.g., Close) remain blocked
+      const closeBtn = dom.doc.body.findByTestId('floating-close-btn-history');
+      expect(closeBtn).not.toBeNull();
+      act(() => {
+        closeBtn!.click();
+      });
+      expect(onTransformBlocked).toHaveBeenCalledTimes(3);
+
+      // Resize handles remain blocked
+      const resizeRight = dom.doc.body.findByTestId('floating-resize-right-history');
+      expect(resizeRight).not.toBeNull();
+      expect(resizeRight!.className).toContain('cursor-not-allowed');
+      act(() => {
+        const pd = new Event('pointerdown', { bubbles: true, cancelable: true }) as Event &
+          Record<string, unknown>;
+        pd.button = 0;
+        Object.defineProperty(pd, 'target', { value: resizeRight, configurable: true });
+        resizeRight!.dispatchEvent(pd);
+      });
+      expect(onTransformBlocked).toHaveBeenCalledTimes(4);
+    } finally {
+      toggleCollapsedSpy.mockRestore();
+    }
   });
 });
