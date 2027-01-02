@@ -366,10 +366,12 @@ type SelectionBorderDragState =
     }
   | {
       phase: 'moving';
+      tool: 'select-rect' | 'select-lasso' | 'select-wand';
       docId: string | null;
       startPt: { x: number; y: number };
       origSelection: CanvasSelection;
       hasDragged: boolean;
+      hasSentPreview: boolean;
       lastDx: number;
       lastDy: number;
       inFlight: Promise<void> | null;
@@ -392,12 +394,14 @@ export function useSelectionTools({
   showToast,
 }: UseSelectionToolsParams): UseSelectionToolsResult {
   const activeDocumentId = useDocumentStore((s) => s.activeDocumentId);
+  const activeTool = useToolStore((s) => s.tool);
   const [selection, setSelection] = useState<CanvasSelection | null>(null);
   const [transformSession, setTransformSession] = useState<TransformSession | null>(null);
 
   const isSelectionPenDrawingRef = useRef<boolean>(false);
   const selectionDragRef = useRef<SelectionBorderDragState | null>(null);
   const borderCheckSeqRef = useRef<number>(0);
+  const pendingBorderCommitRef = useRef<Promise<void>>(Promise.resolve());
   const selectRectStartRef = useRef<{ x: number; y: number; mode: NativeSelectionCombineMode } | null>(
     null
   );
@@ -430,6 +434,37 @@ export function useSelectionTools({
 
   const isMountedRef = useRef<boolean>(true);
 
+  const enqueueBorderCommit = useCallback((task: () => Promise<void>) => {
+    const next = pendingBorderCommitRef.current.then(task, task);
+    pendingBorderCommitRef.current = next.catch(() => {});
+    return next;
+  }, []);
+
+  const cancelActiveBorderDrag = useCallback(
+    (restoreOrig: boolean) => {
+      borderCheckSeqRef.current += 1;
+      const cur = selectionDragRef.current;
+      selectionDragRef.current = null;
+      if (!cur) return;
+      if (cur.phase === 'moving') {
+        cur.cancelled = true;
+        cur.pendingOffset = null;
+        if (restoreOrig) {
+          setSelection(cur.origSelection);
+        }
+        if (isNativeCanvasActive() && cur.hasSentPreview) {
+          const wait = cur.inFlight;
+          const docId = cur.docId;
+          void enqueueBorderCommit(async () => {
+            if (wait) await wait;
+            await nativeSelectionPreviewOffset(0, 0, docId).catch(() => {});
+          });
+        }
+      }
+    },
+    [enqueueBorderCommit]
+  );
+
   // Keep React selection action-bar metadata synchronized with native Rust SparseSelectionMask
   // (including SelectPen / SelectEraser strokes painted directly in DX12 and document tab switches!)
   useEffect(() => {
@@ -438,19 +473,23 @@ export function useSelectionTools({
       if (!isMountedRef.current) return;
       const curDocId = documentStore.getActiveDocumentId();
       if (curDocId && ev.docId && ev.docId !== curDocId) return;
+      const drag = selectionDragRef.current;
+      if (drag?.phase === 'moving' && (!ev.docId || !drag.docId || ev.docId === drag.docId)) {
+        return;
+      }
       setSelection(selectionMetaToCanvasSelection(ev.selection));
     });
     return () => {
+      cancelActiveBorderDrag(false);
       isMountedRef.current = false;
       unsub();
     };
-  }, []);
+  }, [cancelActiveBorderDrag]);
 
   useEffect(() => {
     selectRectStartRef.current = null;
     lassoPointsRef.current = [];
-    selectionDragRef.current = null;
-    borderCheckSeqRef.current += 1;
+    cancelActiveBorderDrag(false);
     if (!activeDocumentId) {
       setSelection(null);
       return;
@@ -470,38 +509,48 @@ export function useSelectionTools({
     return () => {
       cancelled = true;
     };
-  }, [activeDocumentId]);
+  }, [activeDocumentId, cancelActiveBorderDrag]);
 
-  const restoreSelectionFromHistory = useCallback((sel: CanvasSelection | null) => {
-    selectRectStartRef.current = null;
-    lassoPointsRef.current = [];
-    selectionDragRef.current = null;
-    borderCheckSeqRef.current += 1;
-    isSelectionPenDrawingRef.current = false;
-    setSelection(sel);
-  }, []);
+  const restoreSelectionFromHistory = useCallback(
+    (sel: CanvasSelection | null) => {
+      selectRectStartRef.current = null;
+      lassoPointsRef.current = [];
+      cancelActiveBorderDrag(false);
+      isSelectionPenDrawingRef.current = false;
+      setSelection(sel);
+    },
+    [cancelActiveBorderDrag]
+  );
 
-  const handleCommitFloatingSelection = useCallback(async (): Promise<void> => {
-    if (!selection?.floating) return;
+  const commitFloatingAndGetSelection = useCallback(async (): Promise<CanvasSelection | null> => {
+    if (!selection?.floating) return selection;
     const docId = documentStore.getActiveDocumentId();
     const lid = selection.floating.layerId || activeLayerId;
     try {
       const meta = await nativeSelectionCommitFloating(docId);
-      setSelection(selectionMetaToCanvasSelection(meta));
+      const next = selectionMetaToCanvasSelection(meta);
+      setSelection(next);
       if (lid) updateLayerThumbnail(lid, true);
+      return next;
     } catch {
-      // Ignore commit failure
+      return { ...selection, floating: null };
     }
   }, [selection, activeLayerId, updateLayerThumbnail]);
 
-  const handleDeselect = useCallback((_recordHistory?: boolean | unknown) => {
-    selectRectStartRef.current = null;
-    lassoPointsRef.current = [];
-    selectionDragRef.current = null;
-    borderCheckSeqRef.current += 1;
-    setSelection(null);
-    void nativeDeselect(documentStore.getActiveDocumentId()).catch(() => {});
-  }, []);
+  const handleCommitFloatingSelection = useCallback(async (): Promise<void> => {
+    await commitFloatingAndGetSelection();
+  }, [commitFloatingAndGetSelection]);
+
+  const handleDeselect = useCallback(
+    (_recordHistory?: boolean | unknown) => {
+      selectRectStartRef.current = null;
+      lassoPointsRef.current = [];
+      cancelActiveBorderDrag(false);
+      setSelection(null);
+      void nativeDeselect(documentStore.getActiveDocumentId()).catch(() => {});
+    },
+    [cancelActiveBorderDrag]
+  );
 
   const handleClearSelection = useCallback(() => {
     if (!selection) return;
@@ -1087,6 +1136,7 @@ export function useSelectionTools({
         floating: null,
       });
       if (isNativeCanvasActive()) {
+        state.hasSentPreview = true;
         state.pendingOffset = { dx, dy };
         flushBorderPreviewOffset(state);
       }
@@ -1101,12 +1151,12 @@ export function useSelectionTools({
 
       // Click on marching ants without dragging (or dragged back to origin): no-op
       if (!state.hasDragged || (dx === 0 && dy === 0)) {
-        if (isNativeCanvasActive() && state.hasDragged) {
+        if (isNativeCanvasActive() && state.hasSentPreview) {
           const wait = state.inFlight;
-          void (wait
-            ? wait.then(() => nativeSelectionPreviewOffset(0, 0, docId))
-            : nativeSelectionPreviewOffset(0, 0, docId)
-          ).catch(() => {});
+          void enqueueBorderCommit(async () => {
+            if (wait) await wait;
+            await nativeSelectionPreviewOffset(0, 0, docId).catch(() => {});
+          });
         }
         setSelection(state.origSelection);
         return;
@@ -1114,12 +1164,13 @@ export function useSelectionTools({
 
       if (isNativeCanvasActive()) {
         const wait = state.inFlight;
-        const commit = () => nativeSelectionTranslate(dx, dy, docId);
-        void (wait ? wait.then(commit) : commit())
-          .then((meta) => {
-            if (isMountedRef.current) setSelection(selectionMetaToCanvasSelection(meta));
-          })
-          .catch(() => {});
+        void enqueueBorderCommit(async () => {
+          if (wait) await wait;
+          const meta = await nativeSelectionTranslate(dx, dy, docId).catch(() => null);
+          if (meta && isMountedRef.current && selectionDragRef.current === null) {
+            setSelection(selectionMetaToCanvasSelection(meta));
+          }
+        });
       } else {
         const orig = state.origSelection;
         const x0 = Math.max(0, orig.bounds.x + dx);
@@ -1140,34 +1191,38 @@ export function useSelectionTools({
         }
       }
     },
-    [dimensions.height, dimensions.width]
+    [dimensions.height, dimensions.width, enqueueBorderCommit]
   );
 
-  // Escape cancels an active selection-outline drag and snaps the marching ants back.
+  // Escape or window blur cancels an active selection-outline drag and snaps the marching ants back.
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape' || !selectionDragRef.current) return;
-      const cur = selectionDragRef.current;
-      selectionDragRef.current = null;
-      borderCheckSeqRef.current += 1;
-      if (cur.phase === 'moving') {
+      if (selectionDragRef.current.phase === 'moving') {
         ev.preventDefault();
         ev.stopPropagation();
-        cur.cancelled = true;
-        cur.pendingOffset = null;
-        setSelection(cur.origSelection);
-        if (isNativeCanvasActive() && cur.hasDragged) {
-          const wait = cur.inFlight;
-          void (wait
-            ? wait.then(() => nativeSelectionPreviewOffset(0, 0, cur.docId))
-            : nativeSelectionPreviewOffset(0, 0, cur.docId)
-          ).catch(() => {});
-        }
+      }
+      cancelActiveBorderDrag(true);
+    };
+    const onBlur = () => {
+      if (selectionDragRef.current) {
+        cancelActiveBorderDrag(true);
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [cancelActiveBorderDrag]);
+
+  // Switching away from the active selection tool mid-drag cancels and resets preview_offset.
+  useEffect(() => {
+    if (selectionDragRef.current && selectionDragRef.current.tool !== activeTool) {
+      cancelActiveBorderDrag(true);
+    }
+  }, [activeTool, cancelActiveBorderDrag]);
 
   const triggerMagicWandAt = useCallback(
     (pt: { x: number; y: number }, combineMode: NativeSelectionCombineMode, docId: string | null) => {
@@ -1408,11 +1463,16 @@ export function useSelectionTools({
           };
           selectionDragRef.current = checking;
 
-          const prepare = hadFloating ? handleCommitFloatingSelection() : Promise.resolve();
-          void prepare
-            .then(() =>
-              nativeSelectionHitTestBorder(Math.round(pt.x), Math.round(pt.y), radiusDoc, docId)
-            )
+          const prepare = async (): Promise<boolean> => {
+            await pendingBorderCommitRef.current;
+            if (hadFloating) {
+              const committed = await commitFloatingAndGetSelection();
+              if (!committed) return false;
+              checking.origSelection = committed;
+            }
+            return nativeSelectionHitTestBorder(Math.round(pt.x), Math.round(pt.y), radiusDoc, docId);
+          };
+          void prepare()
             .catch(() => false)
             .then((onBorder) => {
               if (!isMountedRef.current) return;
@@ -1422,10 +1482,12 @@ export function useSelectionTools({
               if (onBorder) {
                 const moving: Extract<SelectionBorderDragState, { phase: 'moving' }> = {
                   phase: 'moving',
+                  tool: checking.tool,
                   docId,
                   startPt: checking.startPt,
                   origSelection: checking.origSelection,
                   hasDragged: false,
+                  hasSentPreview: false,
                   lastDx: 0,
                   lastDy: 0,
                   inFlight: null,
@@ -1433,8 +1495,13 @@ export function useSelectionTools({
                   cancelled: false,
                 };
                 selectionDragRef.current = moving;
-                if (checking.bufferedSamples.length > 0) {
-                  updateBorderMoveDrag(moving, checking.latestPt);
+                const finalPt = checking.released
+                  ? (checking.releasedPt ?? checking.latestPt)
+                  : checking.bufferedSamples.length > 0
+                    ? checking.latestPt
+                    : null;
+                if (finalPt) {
+                  updateBorderMoveDrag(moving, finalPt);
                 }
                 if (checking.released) {
                   selectionDragRef.current = null;
@@ -1467,10 +1534,12 @@ export function useSelectionTools({
           }
           selectionDragRef.current = {
             phase: 'moving',
+            tool,
             docId,
             startPt: pt,
             origSelection: committedSelection,
             hasDragged: false,
+            hasSentPreview: false,
             lastDx: 0,
             lastDy: 0,
             inFlight: null,
@@ -1500,6 +1569,7 @@ export function useSelectionTools({
     [
       selection,
       zoomRef,
+      commitFloatingAndGetSelection,
       handleCommitFloatingSelection,
       updateBorderMoveDrag,
       finishBorderMoveDrag,

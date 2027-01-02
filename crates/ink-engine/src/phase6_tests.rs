@@ -2310,4 +2310,24 @@ fn selection_border_hit_test_and_mask_only_translate() {
     assert_eq!(shifted_all.bounds, RectI32::new(50, 0, 462, 482));
     assert_eq!(doc.selection.as_ref().unwrap().get_alpha(10, 10), 0);
     assert_eq!(doc.selection.as_ref().unwrap().get_alpha(300, 300), 255);
+
+    // 7. Non-preview pixel ops defensively clear any lingering preview_offset.
+    let _ = select_rect(&mut doc, RectI32::new(40, 40, 60, 60), SelectionCombineMode::Replace);
+    let _ = preview_selection_offset(&mut doc, 30, 20);
+    assert_eq!(doc.selection.as_ref().unwrap().preview_offset, (30, 20));
+    let _ = fill_selection_color(&mut doc, &lid, [10, 200, 50, 255], 1.0, None).unwrap();
+    assert_eq!(
+        doc.selection.as_ref().unwrap().preview_offset,
+        (0, 0),
+        "fill_selection_color must clear preview_offset"
+    );
+
+    let _ = preview_selection_offset(&mut doc, 15, -10);
+    assert_eq!(doc.selection.as_ref().unwrap().preview_offset, (15, -10));
+    let _ = lift_floating_selection(&mut doc, &lid, None).unwrap();
+    assert_eq!(
+        doc.selection.as_ref().unwrap().preview_offset,
+        (0, 0),
+        "lift_floating_selection must clear preview_offset"
+    );
 }

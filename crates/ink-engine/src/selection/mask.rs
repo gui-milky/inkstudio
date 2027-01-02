@@ -841,6 +841,7 @@ impl SparseSelectionMask {
     }
 
     fn expand_or_contract_banded(&mut self, pixels: i32, band_px: usize) {
+        self.preview_offset = (0, 0);
         if pixels == 0 || self.bounds.is_empty() {
             return;
         }
@@ -958,6 +959,7 @@ impl SparseSelectionMask {
     }
 
     fn feather_banded(&mut self, radius: f32, band_px: usize) {
+        self.preview_offset = (0, 0);
         if radius <= 0.1 || self.bounds.is_empty() {
             return;
         }

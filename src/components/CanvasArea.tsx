@@ -372,17 +372,37 @@ export const CanvasArea: React.FC<CanvasAreaProps> = React.memo((props) => {
   }>({ inFlight: false, pending: null, seq: 0 });
 
   const canHoverSelectionBorder =
+    !isResizeCanvasOpen &&
+    !isSpaceDown &&
     isSelectionCombineTool(effectiveTool) &&
-    selectionCombineMode === 'replace' &&
+    resolveSelectionCombineMode(selectionMode, {
+      shiftKey: props.isShiftDown,
+      altKey: props.isAltDown,
+    }) === 'replace' &&
     Boolean(props.selection && !props.selection.isDraftPreview);
 
   useEffect(() => {
-    if (!canHoverSelectionBorder) {
+    borderHoverRef.current.seq += 1;
+    borderHoverRef.current.pending = null;
+    setIsHoveringSelectionMove(false);
+    return () => {
       borderHoverRef.current.seq += 1;
       borderHoverRef.current.pending = null;
-      setIsHoveringSelectionMove(false);
-    }
-  }, [canHoverSelectionBorder, props.selection?.nativeVersion, props.selection?.bounds.x, props.selection?.bounds.y]);
+    };
+  }, [
+    canHoverSelectionBorder,
+    props.selection?.nativeVersion,
+    props.selection?.bounds.x,
+    props.selection?.bounds.y,
+    props.selection?.bounds.width,
+    props.selection?.bounds.height,
+    liveZoom,
+    livePan.x,
+    livePan.y,
+    liveRotation,
+    liveFlipX,
+    liveFlipY,
+  ]);
 
   const flushBorderHoverCheck = useCallback((seq: number) => {
     const state = borderHoverRef.current;

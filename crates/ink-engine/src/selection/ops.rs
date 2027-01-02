@@ -834,12 +834,20 @@ fn combine_sparse_layer_mask_into_selection(
     Ok(snap)
 }
 
+/// Defensively clears any transient drag preview offset before non-preview pixel or mask ops.
+fn clear_preview_offset(doc: &mut Document) {
+    if let Some(ref mut sel) = doc.selection {
+        sel.preview_offset = (0, 0);
+    }
+}
+
 /// Clears pixels inside the active selection on `layer_id` with CoW Undo.
 pub fn clear_selection_pixels(
     doc: &mut Document,
     layer_id: &str,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<SelectionFillResult, String> {
+    clear_preview_offset(doc);
     let Some(sel) = doc.selection.clone() else {
         return Ok(SelectionFillResult {
             modified: false,
@@ -925,6 +933,7 @@ pub fn clear_outside_selection(
     layer_id: &str,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<SelectionFillResult, String> {
+    clear_preview_offset(doc);
     let Some(sel) = doc.selection.clone() else {
         return Ok(SelectionFillResult {
             modified: false,
@@ -1017,6 +1026,7 @@ pub fn fill_selection_color(
     opacity: f32,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<SelectionFillResult, String> {
+    clear_preview_offset(doc);
     let doc_rect = RectI32::new(0, 0, doc.dimensions.width, doc.dimensions.height);
     let sel_opt = doc.selection.clone();
     let target_rect = sel_opt
@@ -1145,6 +1155,7 @@ pub fn fill_selection_mask(
     label: &str,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<SelectionFillResult, String> {
+    clear_preview_offset(doc);
     let unmodified = SelectionFillResult {
         modified: false,
         dirty_rect: RectI32::empty(),
@@ -1426,6 +1437,7 @@ pub fn lift_floating_selection(
     layer_id: &str,
     scratch: Option<&dyn ScratchBackend>,
 ) -> Result<SelectionMetaSnapshot, String> {
+    clear_preview_offset(doc);
     let Some(sel) = doc.selection.clone() else {
         return Ok(SelectionMetaSnapshot::empty());
     };
@@ -1483,6 +1495,7 @@ pub fn lift_floating_selection(
     }
 
     if let Some(ref mut s) = doc.selection {
+        s.preview_offset = (0, 0);
         s.floating = Some(FloatingSelection {
             layer_id: layer_id.to_string(),
             orig_x: clip.x,
